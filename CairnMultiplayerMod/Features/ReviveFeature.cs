@@ -152,8 +152,10 @@ internal sealed class ReviveFeature : MultiplayerFeature
         if (!_isDown)
         {
             TickBackInTheClimb();
-            TickBivouacRecall(reviveHeld);
-            TickBivouacReach();
+            // Asked once for both prompts: finding the camp volume searches the whole scene.
+            var canCallFromHere = CanCallFromHere();
+            TickBivouacRecall(reviveHeld, canCallFromHere);
+            TickBivouacReach(canCallFromHere);
             return;
         }
 
@@ -378,9 +380,9 @@ internal sealed class ReviveFeature : MultiplayerFeature
     /// Reaching it is the price, so it costs no item. The dead partner is not put inside
     /// the rest: they arrive in the volume, and the two enter together.
     /// </summary>
-    private void TickBivouacRecall(bool reviveHeld)
+    private void TickBivouacRecall(bool reviveHeld, bool canCallFromHere)
     {
-        if (!CanCallFromHere() || KeyboardCaptured)
+        if (!canCallFromHere || KeyboardCaptured)
         {
             HideRecallPrompt();
             return;
@@ -410,12 +412,13 @@ internal sealed class ReviveFeature : MultiplayerFeature
     /// Away from camp the death skull stays up with the walk. The recall row
     /// replaces it once this climber can actually call the partner back.
     /// </summary>
-    private void TickBivouacReach()
+    private void TickBivouacReach(bool canCallFromHere)
     {
-        var atCamp = Game.State.IsLocalPlayerInBivouac || Game.State.IsInCampVolume;
+        // Whenever the other conditions hold, being able to call is being at the camp.
         if (!BivouacReachPrompt.ShouldShow(
                 Rules.BivouacRevive, Rules.TeammateRevive, IsConnected,
-                localAlive: !Game.Life.IsLocalPlayerDown, partnerDown: _downedPlayers.Count > 0, atCamp))
+                localAlive: !Game.Life.IsLocalPlayerDown, partnerDown: _downedPlayers.Count > 0,
+                atCamp: canCallFromHere))
         {
             HideReachPrompt();
             return;
