@@ -13,6 +13,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 | Version | Date | Channel | Highlights |
 | --- | --- | --- | --- |
+| [2.7.0](#270--2026-11-22-beta) | 2026-11-22 | Beta | Rope Team saves wherever Cairn allows |
 | [2.6.0](#260--2026-11-21-beta) | 2026-11-21 | Beta | Rope Team pitons work again after a staff unclip |
 | [2.5.0](#250--2026-11-10-beta) | 2026-11-10 | Beta | Rope Team piton chain and a controller radial menu |
 | [2.4.4](#244--2026-11-07-stable) | 2026-11-07 | Stable | The 2.4.2 and 2.4.3 fixes on the stable channel |
@@ -55,6 +56,23 @@ All notable CairnMP changes are documented here. Releases follow
 - Multiplayer: the mod no longer looks for a nearby bivouac on every frame while
   nobody is down. This ran for every player in a session since 2.5.0 and could
   lower the frame rate.
+
+## [2.7.0] — 2026-11-22 (beta)
+
+### Fixed
+
+- Rope Team: partner pitons on the wall are marked like player-placed hardware
+  so Cairn can save them as normal placements instead of an invalid type.
+
+### Changed
+
+- Rope Team: saves and loads wherever Cairn itself allows (wall quick rest,
+  autosave, pause menu, death segments). The tent-only notice is gone. Camp no
+  longer rests the rope team or hands Climbot back for the write. Both climbers
+  must still reach the tent together. Save files stay vanilla Cairn saves with
+  no mod payload. Wall pitons placed during the climb are not kept in the save;
+  Save & Quit warns first and tells the follower to collect them so they are not
+  lost.
 
 ## [2.6.0] — 2026-11-21 (beta)
 
