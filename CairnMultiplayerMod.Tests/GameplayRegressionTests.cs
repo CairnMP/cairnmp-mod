@@ -762,6 +762,29 @@ public sealed class GameplayRegressionTests
     }
 
     [Fact]
+    public void TheCampIsNotLookedForWhileNobodyIsDown()
+    {
+        var (_, host, game) = Create(new ReviveFeature());
+        game.PlayersImpl.InGame = new[] { 2 };
+
+        host.Tick(FeaturePhase.Always);
+
+        Assert.Equal(0, game.StateImpl.VolumeQueries);
+    }
+
+    [Fact]
+    public void TheCampIsLookedForOnceAFrameWhileAPartnerIsDown()
+    {
+        var (runtime, host, game) = Create(new ReviveFeature());
+        game.PlayersImpl.InGame = new[] { 2 };
+        runtime.ExecuteHostCommand(2, Command("revive.downed", new DownedChanged(true)));
+
+        host.Tick(FeaturePhase.Always);
+
+        Assert.Equal(1, game.StateImpl.VolumeQueries);
+    }
+
+    [Fact]
     public void TheReachRowHidesWhenTheSurvivorDiesOrThePartnerLeaves()
     {
         var (runtime, host, game) = Create(new ReviveFeature());
@@ -1345,8 +1368,16 @@ public sealed class GameplayRegressionTests
         }
 
         internal bool InVolume;
+        internal int VolumeQueries;
         internal bool SameVolume;
-        public bool IsInCampVolume => InVolume;
+        public bool IsInCampVolume
+        {
+            get
+            {
+                VolumeQueries++;
+                return InVolume;
+            }
+        }
         public bool TryGetRecallCamp(out WorldPosition position)
         {
             position = Camp ?? default;
