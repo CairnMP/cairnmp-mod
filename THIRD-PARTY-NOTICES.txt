@@ -1,4 +1,4 @@
-Concentus 2.2.2 — https://github.com/lostromb/concentus
+Concentus 2.2.3 — https://github.com/lostromb/concentus
 
 Copyright (c) by various holding parties, including (but not limited to):
 Skype Limited, Xiph.Org Foundation, CSIRO, Microsoft Corporation,
