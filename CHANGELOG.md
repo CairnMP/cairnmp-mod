@@ -49,6 +49,14 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Multiplayer: the mod no longer looks for a nearby bivouac on every frame while
+  nobody is down. This ran for every player in a session since 2.5.0 and could
+  lower the frame rate.
+
 ## [2.7.0] — 2026-11-22 (beta)
 
 ### Fixed
