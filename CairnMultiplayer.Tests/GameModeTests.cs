@@ -47,6 +47,14 @@ public class GameModeTests
     }
 
     [Fact]
+    public void OnlyRopeTeamSetsTheLobbySizeItself()
+    {
+        Assert.True(MultiplayerModes.FixesLobbySize(MultiplayerMode.RopeTeam));
+        Assert.False(MultiplayerModes.FixesLobbySize(MultiplayerMode.FreeSolo));
+        Assert.False(MultiplayerModes.FixesLobbySize(MultiplayerMode.Race));
+    }
+
+    [Fact]
     public void EveryModeNamesADifficultyTheGameKnows()
     {
         foreach (var rules in MultiplayerModes.Available)

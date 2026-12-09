@@ -27,16 +27,13 @@ internal static class GameUiAssetLibrary
     public const string IconSilhouette = "T_UI_PhotoModeIcons_silhouette";
     public const string IconEffects = "T_UI_PhotoModeIcons_effects";
     public const string IconSave = "T_UI_PhotoModeIcons_save";
-    public const string IconFriend = "FM_Preference_FriendGhost";
-    public const string IconPlayer = "FM_Preference_PlayerGhost";
     public const string Button = "UI_Bivouac_Bouton";
     public const string White = "UI_White_1PX";
 
     private static readonly string[] Wanted =
     {
         Frame, PanelTitle, PanelBody, RowBg, SliderTrack, SliderKnob, ToggleOff, ToggleOn, Arrow,
-        IconCamera, IconLens, IconMountain, IconSilhouette, IconEffects, IconSave,
-        IconFriend, IconPlayer, Button, White,
+        IconCamera, IconLens, IconMountain, IconSilhouette, IconEffects, IconSave, Button, White,
     };
 
     private static readonly Dictionary<string, Sprite> _sprites = new();
@@ -44,6 +41,7 @@ internal static class GameUiAssetLibrary
     private static TMP_FontAsset _logoFont;
     private static Sprite _fallback;
     private static bool _harvested;
+    private static bool _missingReported;
 
     public static void EnsureHarvested(bool force = false)
     {
@@ -80,6 +78,28 @@ internal static class GameUiAssetLibrary
         _harvested = true;
         ModLog.Debug($"[Sketch] GameUiAssetLibrary harvested {_sprites.Count}/{Wanted.Length} sprites, " +
             $"textFont={(_textFont != null)} logoFont={(_logoFont != null)}");
+        ReportMissing();
+    }
+
+    /// <summary>
+    /// Names what was not found, once. Cairn only keeps in memory the sprites its loaded
+    /// screens use, so a name can be right and still absent where the panel opens.
+    /// </summary>
+    private static void ReportMissing()
+    {
+        if (_missingReported || _sprites.Count == Wanted.Length) return;
+        _missingReported = true;
+        var missing = new List<string>();
+        foreach (var name in Wanted)
+            if (!_sprites.ContainsKey(name)) missing.Add(name);
+        ModLog.Warning($"[Sketch] Sprites not found, drawn as plain blocks: {string.Join(", ", missing)}");
+    }
+
+    /// <summary>Whether the game's own sprite was found, as opposed to the plain fallback.</summary>
+    public static bool Has(string name)
+    {
+        EnsureHarvested();
+        return _sprites.TryGetValue(name, out var sprite) && sprite != null;
     }
 
     public static Sprite Get(string name)

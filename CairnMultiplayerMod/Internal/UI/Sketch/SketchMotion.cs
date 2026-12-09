@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using CairnMultiplayerMod.Internal.Diagnostics;
-using Il2CppTMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -9,7 +8,7 @@ using UnityEngine.UI;
 namespace CairnMultiplayerMod.Internal.UI.Sketch;
 
 /// <summary>
-/// The panel's motion: what grows under the cursor, what fades in, what settles.
+/// The panel's motion: what grows under the pointer, what the cursor bar lights up, what fades in.
 ///
 /// Everything is driven from the panel's own per-frame tick rather than from components on
 /// the objects. Adding a MonoBehaviour under IL2CPP means registering a type with the
@@ -23,9 +22,6 @@ internal static class SketchMotion
     private const float ScaleSpeed = 14f;
     private const float FadeSpeed = 6f;
 
-    /// <summary>How far a wide element slides towards the reader when it lights up.</summary>
-    private const float HoverSlide = 10f;
-
     private sealed class Tracked
     {
         internal RectTransform Target;
@@ -37,23 +33,21 @@ internal static class SketchMotion
         /// it back around.
         /// </summary>
         internal Vector3 BaseScale = Vector3.one;
-        internal List<Accented> Texts;
+        internal Selectable Control;
+        internal List<Accented> Accents;
 
-        /// <summary>Set for wide elements, which slide and grow an edge rather than only
-        /// scaling: a card 660 pixels across barely reads a few percent of scale.</summary>
-        internal bool IsCard;
-        internal Vector2 BasePosition;
-        internal Image Edge;
+        /// <summary>Set for rows. They are lit by Cairn's own cursor bar and keep their size:
+        /// a row hundreds of pixels wide barely reads a few percent of scale.</summary>
+        internal Image Cursor;
     }
 
     /// <summary>
-    /// A label that lights up with its element. The colour tint of a Selectable only reaches
-    /// its target graphic, so a card's own title stays dim however bright the card gets --
-    /// which is exactly the half-lit look a hover is supposed to remove.
+    /// A label or icon that changes colour with its element. The cursor bar is light, so
+    /// whatever sits on a row has to turn dark while the bar is under it.
     /// </summary>
     private sealed class Accented
     {
-        internal TextMeshProUGUI Text;
+        internal Graphic Graphic;
         internal Color Idle, Active;
     }
 
@@ -73,15 +67,20 @@ internal static class SketchMotion
     {
         var rect = go != null ? go.GetComponent<RectTransform>() : null;
         if (rect == null) return;
-        Tracked_.Add(new Tracked { Target = rect, BaseScale = rect.localScale });
+        Tracked_.Add(new Tracked
+        {
+            Target = rect,
+            BaseScale = rect.localScale,
+            Control = go.GetComponent<Selectable>(),
+        });
     }
 
     /// <summary>
-    /// Promotes a tracked element to a card: it slides towards the reader and grows a golden
-    /// edge while it is hovered or focused. The edge is built here so a caller only has to
-    /// say which elements are cards.
+    /// Promotes a tracked element to a row: the game's cursor bar fades in behind its
+    /// content while it is hovered or focused. The bar is built here so a caller only has
+    /// to say which elements are rows.
     /// </summary>
-    internal static void Card(GameObject owner)
+    internal static void CursorRow(GameObject owner)
     {
         var rect = owner != null ? owner.GetComponent<RectTransform>() : null;
         if (rect == null) return;
@@ -89,44 +88,37 @@ internal static class SketchMotion
         foreach (var tracked in Tracked_)
         {
             if (tracked.Target != rect) continue;
-            tracked.IsCard = true;
-            tracked.BasePosition = rect.anchoredPosition;
-            tracked.Edge = BuildEdge(owner);
+            tracked.Cursor = BuildCursor(owner);
             return;
         }
     }
 
-    private static Image BuildEdge(GameObject owner)
+    private static Image BuildCursor(GameObject owner)
     {
-        var edge = SketchUiKit.Make("HoverEdge", owner.transform);
-        var rect = edge.GetComponent<RectTransform>() ?? edge.AddComponent<RectTransform>();
-        rect.anchorMin = new Vector2(0f, 0f);
-        rect.anchorMax = new Vector2(0f, 1f);
-        rect.pivot = new Vector2(0f, 0.5f);
-        rect.offsetMin = new Vector2(0f, 8f);
-        rect.offsetMax = new Vector2(5f, -8f);
-        var image = SketchUiKit.FillColor(edge, SketchUiKit.Accent);
-        var colour = image.color;
-        colour.a = 0f;
-        image.color = colour;
+        var bar = SketchUiKit.Make("Cursor", owner.transform);
+        SketchUiKit.Stretch(bar);
+        var image = SketchUiKit.Sliced(bar, GameUiAssetLibrary.RowBg, new Color(1f, 1f, 1f, 0f));
+        // Behind everything the row already holds, and whatever it is given afterwards.
+        bar.transform.SetAsFirstSibling();
         return image;
     }
 
     /// <summary>
-    /// Lights <paramref name="text"/> up while <paramref name="owner"/> is hovered or
-    /// focused. The element must already be tracked, which every button is.
+    /// Turns <paramref name="graphic"/> to <paramref name="active"/> while
+    /// <paramref name="owner"/> is hovered or focused. The element must already be tracked,
+    /// which every button is.
     /// </summary>
-    internal static void Accent(GameObject owner, TextMeshProUGUI text, Color active)
+    internal static void Accent(GameObject owner, Graphic graphic, Color active)
     {
-        if (owner == null || text == null) return;
+        if (owner == null || graphic == null) return;
         var rect = owner.GetComponent<RectTransform>();
         if (rect == null) return;
 
         foreach (var tracked in Tracked_)
         {
             if (tracked.Target != rect) continue;
-            (tracked.Texts ??= new List<Accented>()).Add(
-                new Accented { Text = text, Idle = text.color, Active = active });
+            (tracked.Accents ??= new List<Accented>()).Add(
+                new Accented { Graphic = graphic, Idle = graphic.color, Active = active });
             return;
         }
     }
@@ -195,19 +187,18 @@ internal static class SketchMotion
         }
     }
 
-    private static void TickCard(Tracked tracked, bool active, float dt)
+    private static void TickCursor(Tracked tracked, bool active, float dt)
     {
-        if (!tracked.IsCard) return;
+        var colour = tracked.Cursor.color;
+        colour.a = Mathf.Lerp(colour.a, active ? 1f : 0f, Mathf.Min(1f, dt * ScaleSpeed));
+        tracked.Cursor.color = colour;
+    }
 
-        var step = Mathf.Min(1f, dt * ScaleSpeed);
-        var wanted = tracked.BasePosition + new Vector2(active ? HoverSlide : 0f, 0f);
-        tracked.Target.anchoredPosition =
-            Vector2.Lerp(tracked.Target.anchoredPosition, wanted, step);
-
-        if (tracked.Edge == null) return;
-        var colour = tracked.Edge.color;
-        colour.a = Mathf.Lerp(colour.a, active ? 1f : 0f, step);
-        tracked.Edge.color = colour;
+    private static void TickScale(Tracked tracked, bool active, bool pressed, float dt)
+    {
+        var wanted = !active ? 1f : pressed ? PressScale : HoverScale;
+        tracked.Current = Mathf.Lerp(tracked.Current, wanted, Mathf.Min(1f, dt * ScaleSpeed));
+        tracked.Target.localScale = tracked.BaseScale * tracked.Current;
     }
 
     /// <summary>
@@ -221,14 +212,14 @@ internal static class SketchMotion
         ModLog.Debug("[Panel] Pointer hover detected on a panel element");
     }
 
-    private static void TickTexts(Tracked tracked, bool active, float dt)
+    private static void TickAccents(Tracked tracked, bool active, float dt)
     {
-        if (tracked.Texts == null) return;
-        for (var index = tracked.Texts.Count - 1; index >= 0; index--)
+        if (tracked.Accents == null) return;
+        for (var index = tracked.Accents.Count - 1; index >= 0; index--)
         {
-            var accented = tracked.Texts[index];
-            if (accented.Text == null) { tracked.Texts.RemoveAt(index); continue; }
-            accented.Text.color = Color.Lerp(accented.Text.color,
+            var accented = tracked.Accents[index];
+            if (accented.Graphic == null) { tracked.Accents.RemoveAt(index); continue; }
+            accented.Graphic.color = Color.Lerp(accented.Graphic.color,
                 active ? accented.Active : accented.Idle, Mathf.Min(1f, dt * ScaleSpeed));
         }
     }
@@ -251,7 +242,10 @@ internal static class SketchMotion
             var tracked = Tracked_[index];
             if (tracked.Target == null) { Tracked_.RemoveAt(index); continue; }
 
-            var under = pointer.HasValue && RectTransformUtility.RectangleContainsScreenPoint(
+            // A row that cannot be chosen (a full lobby, a form while connecting) must not
+            // light up as if it could.
+            var enabled = tracked.Control == null || tracked.Control.IsInteractable();
+            var under = enabled && pointer.HasValue && RectTransformUtility.RectangleContainsScreenPoint(
                 tracked.Target, pointer.Value, null);
             // The controller gets the same feedback as the mouse: whatever has focus is what
             // the player is about to activate. Hovering also moves that focus, so the two
@@ -263,14 +257,12 @@ internal static class SketchMotion
                 focused = go;
             }
 
-            var active = under || (focused != null && focused == go);
+            var active = under || (enabled && focused != null && focused == go);
             if (under) LogFirstHover();
 
-            var wanted = !active ? 1f : pressed && under ? PressScale : HoverScale;
-            tracked.Current = Mathf.Lerp(tracked.Current, wanted, Mathf.Min(1f, dt * ScaleSpeed));
-            tracked.Target.localScale = tracked.BaseScale * tracked.Current;
-            TickCard(tracked, active, dt);
-            TickTexts(tracked, active, dt);
+            if (tracked.Cursor != null) TickCursor(tracked, active, dt);
+            else TickScale(tracked, active, pressed && under, dt);
+            TickAccents(tracked, active, dt);
         }
     }
 }

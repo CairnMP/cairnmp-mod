@@ -50,6 +50,27 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- Multiplayer panel: redrawn to sit closer to Cairn's own menus. The short
+  screens dock on the left and leave the scene in view; creating a climb, the
+  lobby browser and the lobby use a wide panel.
+- Multiplayer panel: the game mode and the lobby settings are now chosen on one
+  screen instead of two.
+- Multiplayer panel: the row under the cursor is lit by Cairn's cursor bar, for
+  the mouse and the controller alike.
+- Multiplayer panel: the lobby shows the open places, and the connection status
+  and the way back stay at the bottom of the screen on every page.
+
+### Fixed
+
+- Multiplayer panel: the slot arrows are greyed out while Rope Team is chosen,
+  since that mode always holds two climbers.
+- Multiplayer panel: creating a Rope Team lobby no longer resets the lobby size
+  you had chosen for the other modes to 2.
+
 ## [2.7.1] — 2026-12-07 (beta)
 
 ### Fixed

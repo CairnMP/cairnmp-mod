@@ -1,6 +1,7 @@
 name: Feature request
 description: Suggest an improvement to CairnMP.
 title: "[Feature]: "
+labels: ["enhancement"]
 body:
   - type: textarea
     id: problem

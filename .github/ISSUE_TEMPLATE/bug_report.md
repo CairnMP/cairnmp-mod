@@ -2,7 +2,7 @@
 name: Bug report
 about: Report a crash or reproducible CairnMP problem
 title: "[Bug]: "
-labels: ""
+labels: "bug"
 assignees: ""
 ---
 

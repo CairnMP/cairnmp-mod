@@ -128,10 +128,13 @@ public static class MultiplayerModes
             ? RulesFor((MultiplayerMode)(byte)wireValue)
             : RopeTeam;
 
+    /// <summary>Whether the mode sets the lobby's size itself, leaving the host nothing to choose.</summary>
+    public static bool FixesLobbySize(MultiplayerMode mode) => mode == MultiplayerMode.RopeTeam;
+
     /// <summary>Rope team is a pair. Other modes keep the caller's own ceiling.</summary>
     public static int ClampLobbySize(MultiplayerMode mode, int requested, int otherModesMax = 16)
     {
-        var max = mode == MultiplayerMode.RopeTeam ? 2 : otherModesMax;
+        var max = FixesLobbySize(mode) ? 2 : otherModesMax;
         if (max < 2) max = 2;
         if (requested < 2) return 2;
         return requested > max ? max : requested;

@@ -65,7 +65,8 @@ public partial class Mod
         LoggerInstance.Msg($"Creating Steam lobby '{config.LobbyName}' as '{config.PlayerName}' " +
                            $"(max {config.MaxPlayers}, {config.Visibility}, {config.Mode}, {config.World})...");
         ModConfig.PlayerName.Value = config.PlayerName;
-        ModConfig.MaxPlayers.Value = config.MaxPlayers;
+        // A size the mode imposed is not the host's choice: keep the one they last picked.
+        if (!MultiplayerModes.FixesLobbySize(config.Mode)) ModConfig.MaxPlayers.Value = config.MaxPlayers;
         MelonPreferences.Save();
 
         _panel.SetCurrentLobbyName(config.LobbyName);

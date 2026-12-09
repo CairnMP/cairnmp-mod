@@ -58,6 +58,38 @@ internal static class SketchFocus
         return rows[0].Items[0];
     }
 
+    /// <summary>
+    /// Two columns side by side. Each keeps its own top-to-bottom order, and left or right
+    /// from an element with no neighbour in its row crosses to the top of the other column.
+    /// Sorting both columns as one screen would interleave them, because their rows do not
+    /// share heights.
+    /// </summary>
+    internal static Selectable ApplyColumns(GameObject left, GameObject right)
+    {
+        var firstLeft = Apply(left);
+        var firstRight = Apply(right);
+        if (firstLeft == null || firstRight == null) return firstLeft ?? firstRight;
+
+        Cross(left, firstRight, towardsRight: true);
+        Cross(right, firstLeft, towardsRight: false);
+        return firstLeft;
+    }
+
+    private static void Cross(GameObject column, Selectable target, bool towardsRight)
+    {
+        foreach (var item in column.GetComponentsInChildren<Selectable>(true))
+        {
+            var navigation = item.navigation;
+            // Apply only wires what can take focus; leave the rest alone.
+            if (navigation.mode != Navigation.Mode.Explicit) continue;
+
+            if (towardsRight && navigation.selectOnRight == null) navigation.selectOnRight = target;
+            else if (!towardsRight && navigation.selectOnLeft == null) navigation.selectOnLeft = target;
+            else continue;
+            item.navigation = navigation;
+        }
+    }
+
     private static List<Row> BuildRows(GameObject root)
     {
         var flat = new List<Selectable>();

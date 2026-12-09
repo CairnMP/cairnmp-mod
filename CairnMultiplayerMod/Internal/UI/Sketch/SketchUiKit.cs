@@ -56,26 +56,21 @@ internal static class SketchUiKit
         return rt;
     }
 
-    public static RectTransform StretchTop(GameObject go, float height)
+    /// <summary>Places an element from the top-left corner of its parent, in reference pixels.</summary>
+    public static RectTransform Place(GameObject go, float x, float y, float width, float height)
     {
         var rt = go.GetComponent<RectTransform>() ?? go.AddComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0f, 1f);
-        rt.anchorMax = new Vector2(1f, 1f);
-        rt.pivot = new Vector2(0.5f, 1f);
-        rt.sizeDelta = new Vector2(0f, height);
-        rt.anchoredPosition = Vector2.zero;
+        rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
+        rt.sizeDelta = new Vector2(width, height);
+        rt.anchoredPosition = new Vector2(x, -y);
         return rt;
     }
 
-    public static RectTransform StretchFill(GameObject go, float topInset, float bottomInset)
+    public static GameObject MakeAt(Transform parent, string name, float x, float y, float width, float height)
     {
-        var rt = go.GetComponent<RectTransform>() ?? go.AddComponent<RectTransform>();
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.offsetMin = new Vector2(0f, bottomInset);
-        rt.offsetMax = new Vector2(0f, -topInset);
-        return rt;
+        var go = Make(name, parent);
+        Place(go, x, y, width, height);
+        return go;
     }
 
     public static Image Sliced(GameObject go, string spriteName, Color color, bool raycast = false)
@@ -188,6 +183,13 @@ internal static class SketchUiKit
         return Label(cell.transform, "Text", text, fontSize, color, align, logo);
     }
 
+    public static TextMeshProUGUI LabelAt(Transform parent, string name, float x, float y, float width,
+        float height, string text, float fontSize, Color color, TextAlignmentOptions align, bool logo = false)
+    {
+        var cell = MakeAt(parent, name, x, y, width, height);
+        return Label(cell.transform, "Text", text, fontSize, color, align, logo);
+    }
+
     public static GameObject Tab(Transform parent, string iconSprite, Vector2 pos, float size,
         bool active, UnityAction onClick)
     {
@@ -208,15 +210,9 @@ internal static class SketchUiKit
         return go;
     }
 
-    public static Transform RowStrip(Transform body, string label, float y, float cellWidth = 250f)
+    public static Transform RowStrip(Transform parent, string label, float y, float width, float cellWidth = 250f)
     {
-        var row = Make($"Row_{label}", body);
-        var rt = row.GetComponent<RectTransform>() ?? row.AddComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0f, 0.5f);
-        rt.anchorMax = new Vector2(1f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.sizeDelta = new Vector2(-40f, 52f);
-        rt.anchoredPosition = new Vector2(0f, y);
+        var row = MakeAt(parent, $"Row_{label}", 0f, y, width, 72f);
         Sliced(row, GameUiAssetLibrary.RowBg, RowTint);
 
         var labelGo = Make("Label", row.transform);
@@ -225,7 +221,7 @@ internal static class SketchUiKit
         lrt.anchorMax = new Vector2(1f, 1f);
         lrt.offsetMin = new Vector2(22f, 0f);
         lrt.offsetMax = new Vector2(-cellWidth - 32f, 0f);
-        Label(labelGo.transform, "Text", label, 19f, TextCream, TextAlignmentOptions.Left);
+        Label(labelGo.transform, "Text", label, 22f, TextCream, TextAlignmentOptions.Left);
 
         var cell = Make("Cell", row.transform);
         var crt = cell.GetComponent<RectTransform>() ?? cell.AddComponent<RectTransform>();

@@ -2,7 +2,7 @@
 name: Feature request
 about: Suggest a gameplay feature or CairnMP improvement
 title: "[Feature]: "
-labels: ""
+labels: "enhancement"
 assignees: ""
 ---
 

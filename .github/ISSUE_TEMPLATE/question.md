@@ -2,7 +2,7 @@
 name: Question or documentation help
 about: Ask about setup, usage, contributing, or unclear documentation
 title: "[Question]: "
-labels: ""
+labels: "question"
 assignees: ""
 ---
 
