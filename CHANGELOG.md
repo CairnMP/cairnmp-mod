@@ -63,6 +63,8 @@ All notable CairnMP changes are documented here. Releases follow
   the mouse and the controller alike.
 - Multiplayer panel: the lobby shows the open places, and the connection status
   and the way back stay at the bottom of the screen on every page.
+- Controller radial menu: redrawn as a ring of sectors in the panel's style, one
+  pictogram each. The aimed sector lights up and its name shows in the centre.
 
 ### Fixed
 

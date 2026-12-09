@@ -8,6 +8,7 @@ using CairnMultiplayerMod.Internal.Game;
 using CairnMultiplayerMod.Internal.Game.Players;
 using CairnMultiplayerMod.Internal.Game.Roping;
 using CairnMultiplayerMod.Internal.Game.World;
+using CairnMultiplayerMod.Internal.UI.Sketch;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -207,7 +208,9 @@ public partial class Mod
             blockCameraLook: ModControllerInput.IsRadialHeld,
             blockFaceButtons: backpackOpen && controllerShortcutsAvailable && ModControllerInput.IsModifierPressedNow);
 
-        if (ModControllerInput.RadialMenu.IsVisible) _radialContext = BuildRadialContext();
+        var radialMenu = ModControllerInput.RadialMenu;
+        _radialMenuView.Sync(radialMenu, radialMenu.IsVisible ? BuildRadialContext() : default,
+            Time.unscaledDeltaTime);
 
         if (_multiplayerModeActive && ModControllerInput.PressedThisFrame is { } pressedShortcut)
             _game?.Hud.ShowMessage("controller-shortcut", ControllerShortcutBindings.FeedbackFor(pressedShortcut, ControllerPreferences.UseRadialMenu), 1.5f);
@@ -370,9 +373,9 @@ public partial class Mod
         return Enum.TryParse<Key>(name, true, out var result) ? result : fallback;
     }
 
-    private RadialContext _radialContext;
+    private readonly SketchRadialMenu _radialMenuView = new();
 
-    /// <summary>Gathered once a frame while the radial menu is open, not on every IMGUI pass.</summary>
+    /// <summary>Gathered once a frame while the radial menu is open.</summary>
     private RadialContext BuildRadialContext()
     {
         var ropeAttached = Network != null && RopeLinkState.PartnerOf(Network.LocalPlayerId) >= 0;
@@ -442,7 +445,6 @@ public partial class Mod
         Features?.DrawHud();
         if (_multiplayerModeActive)
             _hud?.Draw();
-        RadialMenuView.Draw(ModControllerInput.RadialMenu, _radialContext);
         if (_voice != null && _voice.TryGetShortcutGuideRect(out var guideRect))
             ShortcutGuideView.Draw(guideRect, ShortcutGuide.Columns(ControllerPreferences.UseRadialMenu,
                 _connectKey.ToString(), _disconnectKey.ToString(), CairnMultiplayerMod.Internal.Game.Voice.VoicePreferences.PushToTalkKey.Value));
@@ -498,6 +500,7 @@ public partial class Mod
             _panel?.Hide();
             _panel?.DestroyResources();
         });
+        SafeStop("radial menu", _radialMenuView.Dispose);
         SafeStop("feature session", () => Features?.NotifySessionEnded());
         SafeStop("features", () => Features?.Dispose());
         SafeStop("voice", () => _voice?.Dispose());
