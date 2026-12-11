@@ -13,6 +13,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 | Version | Date | Channel | Highlights |
 | --- | --- | --- | --- |
+| [2.8.0](#280--2026-12-11-stable) | 2026-12-11 | Stable | Rope Team rebuild, controller radial menu and a redrawn multiplayer panel |
 | [2.7.1](#271--2026-12-07-beta) | 2026-12-07 | Beta | Higher frame rate in multiplayer sessions |
 | [2.7.0](#270--2026-11-22-beta) | 2026-11-22 | Beta | Rope Team saves wherever Cairn allows |
 | [2.6.0](#260--2026-11-21-beta) | 2026-11-21 | Beta | Rope Team pitons work again after a staff unclip |
@@ -50,7 +51,24 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
-## [Unreleased]
+## [2.8.0] — 2026-12-11 (stable)
+
+> Brings the stable channel everything from the 2.5.0 to 2.7.1 betas, plus a redrawn
+> multiplayer panel. The lobby protocol goes from 16 to **18**: every lobby member must
+> update, and a 2.4.x player cannot join.
+
+### Highlights since 2.4.4
+
+- Rope Team: rebuilt around a shared piton chain. The leader places the pitons, the
+  partner takes them back, and the rope between the two climbers stops at its coil.
+  (#47, @fakedude2)
+- Rope Team: a dead climber stays in the session and watches until their partner
+  revives them at a bivouac.
+- Rope Team: saves and loads wherever Cairn itself allows. Pitons left on the wall are
+  not kept in the save.
+- A radial menu for the multiplayer actions on a controller: hold View/Share, aim with
+  the right stick, release to choose. (#38, @Tippy-Tipster)
+- Dropped items gather into a loot bag that every player can open. (#38, @Tippy-Tipster)
 
 ### Changed
 
