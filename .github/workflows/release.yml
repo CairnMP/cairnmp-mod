@@ -13,7 +13,8 @@
 # read with the GAME_REFS_DEPLOY_KEY secret. The loader references come from the public
 # MelonLoader archive the launcher installs (keep MELONLOADER_URL/SHA256 in step with it).
 #
-# The published notes are then posted to Discord when the DISCORD_WEBHOOK_URL secret is set.
+# The published notes are then posted to Discord when the DISCORD_WEBHOOK_URL secret is set,
+# and a stable release is uploaded to Nexus Mods by nexus.yml.
 name: Release
 
 on:
@@ -156,3 +157,11 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
             --json name,body,url,isPrerelease > "$RUNNER_TEMP/release.json"
           node scripts/discord-release.js "$RUNNER_TEMP/release.json"
+
+  # Like the announcement, a Nexus Mods failure leaves the GitHub release alone. Only the
+  # Nexus key is passed: the other secrets never reach the third-party upload action.
+  nexus:
+    needs: release
+    uses: ./.github/workflows/nexus.yml
+    secrets:
+      NEXUSMODS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
