@@ -456,6 +456,10 @@ Credit first-time contributors under `### New contributors` in that section. Onc
 published, the notes are posted to Discord if the webhook secret below is set; if
 that post fails, **Re-run failed jobs** sends it again without touching the release.
 
+A stable release is also uploaded to Nexus Mods (`.github/workflows/nexus.yml`), as
+is a beta promoted to stable; betas themselves are not. To upload a release that is
+already published, run the **Nexus Mods** workflow by hand with its tag.
+
 ### One-time setup
 
 The build needs the game's generated assemblies, which must never be published:
@@ -482,6 +486,18 @@ and SHA-256 are pinned in the workflow and in the launcher: change both together
 To announce releases on Discord, create a webhook in the channel's settings and add
 its full URL as the `DISCORD_WEBHOOK_URL` Actions secret of this repository. Without
 the secret, releases publish as usual and nothing is posted.
+
+To upload releases to Nexus Mods:
+
+1. Create the mod page and upload a first archive by hand, in the **Main files**
+   category. Each release becomes a new version of that file.
+2. In the **Advanced** view of the page's Files tab, note the mod ID and that
+   file's ID. Add them as the `NEXUSMODS_MOD_ID` and `NEXUSMODS_FILE_ID` Actions
+   variables of this repository.
+3. Create a key on the [API keys page](https://www.nexusmods.com/settings/api-keys)
+   and add it as the `NEXUSMODS_API_KEY` Actions secret.
+
+Without them, releases publish as usual and nothing is uploaded.
 
 ## Versioning
 

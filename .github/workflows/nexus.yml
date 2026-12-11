@@ -1,0 +1,80 @@
+# Uploads a stable release to the CairnMP page on Nexus Mods: its archive becomes the
+# new version of the page's main file, and its notes go to the page's changelog. Nexus
+# Mods has no pre-release, so betas stay on the launcher's beta channel.
+#
+# It runs after release.yml publishes a stable release, when a beta is promoted by
+# unticking "pre-release" on GitHub, and by hand (Run workflow, with the tag) for a
+# release that is already published.
+#
+# Needs the NEXUSMODS_API_KEY secret and the NEXUSMODS_MOD_ID and NEXUSMODS_FILE_ID
+# variables (see README, Publish a release). Without them, nothing is uploaded.
+name: Nexus Mods
+
+on:
+  workflow_call:
+    secrets:
+      NEXUSMODS_API_KEY:
+        required: false
+  # GitHub sends no event for the release release.yml publishes with GITHUB_TOKEN, so
+  # this only fires for a release published or promoted by hand: none is uploaded twice.
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the published release to upload (vx.y.z)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Read the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.NEXUSMODS_API_KEY != '' }}
+          MOD_ID: ${{ vars.NEXUSMODS_MOD_ID }}
+          FILE_ID: ${{ vars.NEXUSMODS_FILE_ID }}
+        run: |
+          if [ "$HAS_KEY" != "true" ] || [ -z "$MOD_ID" ] || [ -z "$FILE_ID" ]; then
+            echo "::notice::NEXUSMODS_API_KEY, NEXUSMODS_MOD_ID or NEXUSMODS_FILE_ID is not set: $TAG was not uploaded to Nexus Mods."
+            exit 0
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,body,isPrerelease,assets > "$RUNNER_TEMP/release.json"
+          node scripts/nexus-release.js "$RUNNER_TEMP/release.json" "$GITHUB_OUTPUT"
+
+      - name: Download the archive
+        if: steps.release.outputs.upload == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.release.outputs.archive }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ARCHIVE" --dir "$RUNNER_TEMP"
+
+      - name: Upload to Nexus Mods
+        if: steps.release.outputs.upload == 'true'
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          mod_id: ${{ vars.NEXUSMODS_MOD_ID }}
+          file_id: ${{ vars.NEXUSMODS_FILE_ID }}
+          filename: ${{ runner.temp }}/${{ steps.release.outputs.archive }}
+          version: ${{ steps.release.outputs.version }}
+          display_name: CairnMP ${{ steps.release.outputs.version }}
+          changelog: ${{ steps.release.outputs.changelog }}
+          update_mod_version: true
