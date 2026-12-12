@@ -19,17 +19,41 @@ public sealed class ResourceBoundaryTests
     }
 
     [Fact]
-    public void RopeRejectsUnknownTargetsSelfLinksAndOccupiedEndpoints()
+    public void RopeRejectsUnknownTargetsSelfLinksAndLoops()
     {
         var links = new[] { (1, 2) };
         bool Admitted(int id) => id is >= 1 and <= 4;
-        Assert.False(RopeRequests.IsAllowed(3, 99, true, links, Admitted));
-        Assert.False(RopeRequests.IsAllowed(3, 3, true, links, Admitted));
-        Assert.False(RopeRequests.IsAllowed(3, 2, true, links, Admitted));
-        Assert.False(RopeRequests.IsAllowed(1, 4, true, links, Admitted));
-        Assert.True(RopeRequests.IsAllowed(3, 4, true, links, Admitted));
-        Assert.True(RopeRequests.IsAllowed(1, 2, false, links, id => id == 1));
-        Assert.False(RopeRequests.IsAllowed(3, 4, false, links, Admitted));
+        Assert.False(RopeRequests.TryResolve(3, 99, true, links, Admitted, out _, out _));
+        Assert.False(RopeRequests.TryResolve(3, 3, true, links, Admitted, out _, out _));
+        Assert.False(RopeRequests.TryResolve(1, 2, true, links, Admitted, out _, out _));
+        Assert.False(RopeRequests.TryResolve(2, 1, true, links, Admitted, out _, out _));
+        Assert.False(RopeRequests.TryResolve(5, 3, true, links, Admitted, out _, out _));
+    }
+
+    [Fact]
+    public void TheHostOrientsEveryTieOnTheRope()
+    {
+        var links = new[] { (1, 2) };
+        bool Admitted(int id) => id is >= 1 and <= 4;
+        Assert.True(RopeRequests.TryResolve(3, 4, true, links, Admitted, out var owner, out var next));
+        Assert.Equal((3, 4), (owner, next));
+        Assert.True(RopeRequests.TryResolve(3, 2, true, links, Admitted, out owner, out next));
+        Assert.Equal((2, 3), (owner, next));
+        Assert.True(RopeRequests.TryResolve(3, 1, true, links, Admitted, out owner, out next));
+        Assert.Equal((3, 1), (owner, next));
+    }
+
+    [Fact]
+    public void OnlyAClimberOnASegmentUntiesIt()
+    {
+        var links = new[] { (1, 2) };
+        Assert.True(RopeRequests.TryResolve(2, 1, false, links, id => id == 2, out var owner, out var next));
+        Assert.Equal((1, 2), (owner, next));
+        Assert.True(RopeRequests.TryResolve(1, 2, false, links, id => id == 1, out owner, out next));
+        Assert.Equal((1, 2), (owner, next));
+        Assert.False(RopeRequests.TryResolve(3, 4, false, links, _ => true, out _, out _));
+        Assert.False(RopeRequests.TryResolve(3, 1, false, links, _ => true, out _, out _));
+        Assert.False(RopeRequests.TryResolve(1, 2, false, links, _ => false, out _, out _));
     }
 
     [Fact]

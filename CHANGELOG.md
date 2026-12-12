@@ -51,6 +51,55 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+> The lobby protocol goes from 18 to **19**: every lobby member must update.
+
+### Added
+
+- Rope Team: up to eight climbers on one rope. `L` ties you to the free end of a
+  climber within 1 m, and the rope runs from one climber to the next.
+- Rope Team: a climber in the middle of the rope passes a piton from one side of
+  the rope to the other with the take key (`P`, or a tap on `D-pad ↑`), so the
+  climbers behind them stay on it.
+
+### Changed
+
+- Rope Team: the rope between two climbers is Cairn's own belay rope. Its pitons
+  catch a fall the way they do on Climbot's rope, for every climber on the rope.
+- Rope Team: the highest climber places the pitons and the lowest takes them
+  back. The roles follow the climbers when they pass each other.
+- Rope Team: a climber who is not tied places and takes pitons freely, so untying
+  on the wall no longer leaves anyone without pitons.
+- Rope Team: Climbot is put away while you are tied and comes back when you
+  untie, once you hold the wall or stand on the ground. Untied, it collects
+  pitons and refills your bag as it does in solo, and a partner's piton it
+  collects leaves their wall too.
+- Rope Team: two climbers further apart than the rope allows, after a teleport
+  or a story scene, are untied and can tie again.
+- Rope Team: the small cairn marks the highest climber and the flat stone the
+  lowest. Climbers in the middle wear neither.
+- Rope Team: with no piton on the rope between you, a partner who falls off the
+  wall knocks you down if you stand on the ground. You get back up a moment
+  later.
+- Multiplayer panel: Rope Team lobbies hold two to eight climbers.
+
+### Fixed
+
+- Rope Team: recalling Climbot, or leaving the tent, no longer leaves it stuck
+  halfway through collecting, with the game slowing down and its rope stretched
+  across the wall.
+- Rope Team: after untying, even while hanging on the rope, Climbot brings back
+  the pitons left on the rope when you recall it. It used to ignore the recall
+  or stop short of you, and the game slowed down once it had collected them.
+
+### Removed
+
+- Rope Team: the staff planted when a story scene moved the leader. The climbers
+  are untied instead.
+- Rope Team: tying no longer pools the carried pitons into the leader's bag.
+  Every climber places from their own bag.
+
 ## [2.8.0] — 2026-12-11 (stable)
 
 > Brings the stable channel everything from the 2.5.0 to 2.7.1 betas, plus a redrawn

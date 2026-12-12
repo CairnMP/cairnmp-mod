@@ -95,39 +95,6 @@ public sealed class PitonReferenceTests
     }
 
     [Fact]
-    public void ExactReferencesFollowExistingUnclipAndReclipBookkeepingWithoutChangingItsId()
-    {
-        var sync = RemoteLive();
-        Assert.True(sync.KeepUnclipped((IntPtr)20));
-        Assert.True(sync.Reconcile(Array.Empty<PlacedPiton>(), Vector3.Zero, 4.2).IsEmpty);
-        Assert.False(sync.TryResolveReference(2, 7, 1, 4.2, out _));
-        Assert.True(sync.TryGetId((IntPtr)20, out var authoritativeId, out var own));
-        Assert.False(own); Assert.Equal(17u, authoritativeId);
-        sync.Reconcile(new[] { Placed(20) }, Vector3.Zero, 4.3);
-        Assert.True(sync.TryResolveReference(2, 7, 1, 4.4, out var pointer));
-        Assert.Equal((IntPtr)20, pointer);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void UnclippingAndReclippingCannotCertifyAPositionOnlyReloadMatch(bool own)
-    {
-        var sync = own ? new PitonSync() : RemoteLive();
-        if (own)
-        {
-            sync.OnLifeline((IntPtr)100, 0);
-            sync.Reconcile(new[] { Placed(10) }, Vector3.Zero, 4);
-        }
-        sync.OnLifeline((IntPtr)101, 5);
-        sync.Reconcile(new[] { Placed(30) }, Vector3.Zero, 9);
-        Assert.True(sync.KeepUnclipped((IntPtr)30));
-        sync.Reconcile(Array.Empty<PlacedPiton>(), Vector3.Zero, 9.1);
-        sync.Reconcile(new[] { Placed(30) }, Vector3.Zero, 9.2);
-        Assert.False(sync.TryGetReference((IntPtr)30, 1, 9.3, out _, out _));
-    }
-
-    [Fact]
     public void ForgettingReplicasDoesNotCertifyAnOwnPositionOnlyReloadMatch()
     {
         var sync = new PitonSync(); sync.OnLifeline((IntPtr)100, 0);

@@ -33,7 +33,6 @@ internal sealed class SketchMultiplayerPanel : IMultiplayerPanel
     private static readonly IReadOnlyList<MultiplayerModeRules> ModeValues = MultiplayerModes.Available;
     private static readonly IReadOnlyList<ClimbWorld> WorldValues = ClimbWorlds.Available;
     private static readonly Color Refusal = new(0.82f, 0.38f, 0.33f, 1f);
-    private const string RopeTeamPairNote = "Rope team is a pair: the lobby holds two climbers.";
 
     // Layout, in reference pixels from the top-left corner of a screen's body.
     private const float TitlePadding = 44f, TitleInfoWidth = 520f;
@@ -646,8 +645,8 @@ internal sealed class SketchMultiplayerPanel : IMultiplayerPanel
     }
 
     /// <summary>
-    /// Marks the chosen mode and applies what it changes on the rest of the form: a rope team
-    /// is a pair, and the note under the settings speaks for the mode as well.
+    /// Marks the chosen mode and applies what it changes on the rest of the form: the lobby
+    /// size it allows, and the note under the settings.
     /// </summary>
     private void RefreshModes()
     {
@@ -687,8 +686,7 @@ internal sealed class SketchMultiplayerPanel : IMultiplayerPanel
 
     private string FormNote(ClimbWorld world)
     {
-        if (!ClimbWorlds.IsStory(world)) return ClimbWorlds.SummitNote(world);
-        return SelectedMode.Mode == MultiplayerMode.RopeTeam ? RopeTeamPairNote : "";
+        return ClimbWorlds.IsStory(world) ? "" : ClimbWorlds.SummitNote(world);
     }
 
     private void BuildJoin(Transform body)
@@ -959,7 +957,7 @@ internal sealed class SketchMultiplayerPanel : IMultiplayerPanel
 
     private void AdjustSlots(int d)
     {
-        if (_isConnecting || _isConnected || MultiplayerModes.FixesLobbySize(SelectedMode.Mode)) return;
+        if (_isConnecting || _isConnected) return;
         _slots = Mathf.Clamp(_slots + d, MinSlots, MaxSlots);
         if (_slotsLabel != null) _slotsLabel.text = _slots.ToString();
     }
@@ -1144,8 +1142,7 @@ internal sealed class SketchMultiplayerPanel : IMultiplayerPanel
         if (_joinBtn != null) _joinBtn.interactable = enabled && !string.IsNullOrWhiteSpace(_codeInput?.text);
         foreach (var button in _navigationButtons) button.interactable = enabled;
         foreach (var button in _settingButtons) button.interactable = enabled;
-        bool sizeIsOpen = enabled && !MultiplayerModes.FixesLobbySize(SelectedMode.Mode);
-        foreach (var button in _slotButtons) button.interactable = sizeIsOpen;
+        foreach (var button in _slotButtons) button.interactable = enabled;
         foreach (var button in _browseButtons) button.interactable = enabled && !_isBrowsing;
         if (_refreshBtn != null) _refreshBtn.interactable = enabled && !_isBrowsing;
         int pageCount = Math.Max(1, ((_lobbies?.Count ?? 0) + MaxBrowseRows - 1) / MaxBrowseRows);

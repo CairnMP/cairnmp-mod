@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using CairnMultiplayer.Shared;
 
 namespace CairnMultiplayerMod.Internal.Networking.Authoritative;
 
@@ -19,17 +20,31 @@ internal static class RopeRequests
             && distanceSquared <= LinkRangeMeters * LinkRangeMeters;
     }
 
-    internal static bool IsAllowed(int source, int target, bool clip,
-        IEnumerable<(int a, int b)> links, Func<int, bool> isAdmitted)
+    /// <summary>
+    /// Checks a tie or untie between <paramref name="source"/> and <paramref name="target"/>
+    /// and gives the segment it applies to: <paramref name="owner"/> carries the rope,
+    /// <paramref name="next"/> is tied behind them. An untie names an existing segment in
+    /// either direction, and only one of its two climbers may ask for it.
+    /// </summary>
+    internal static bool TryResolve(int source, int target, bool clip,
+        IReadOnlyList<(int Owner, int Next)> links, Func<int, bool> isAdmitted, out int owner, out int next)
     {
+        owner = 0;
+        next = 0;
         if (source <= 0 || target <= 0 || source == target || !isAdmitted(source)) return false;
-        if (clip && !isAdmitted(target)) return false;
-        foreach (var (a, b) in links)
+        if (clip)
+            return isAdmitted(target)
+                && RopeChainRules.TryLink(source, target, links, out owner, out next) == RopeLinkRefusal.None;
+
+        for (var i = 0; i < links.Count; i++)
         {
-            var same = (a == source && b == target) || (b == source && a == target);
-            if (same) return !clip; // idempotent add; removal remains available
-            if (clip && (a == source || b == source || a == target || b == target)) return false;
+            var (a, b) = links[i];
+            if ((a != source || b != target) && (a != target || b != source)) continue;
+            owner = a;
+            next = b;
+            return true;
         }
-        return clip;
+
+        return false;
     }
 }

@@ -313,10 +313,11 @@ internal sealed partial class NetworkManager
                         ModLog.Info($"[RopeCouple] Refused clip {fromId} -> {pkt.TargetPlayerId}: {refusal}");
                         break;
                     }
-                    if (!RopeRequests.IsAllowed(fromId, pkt.TargetPlayerId, pkt.Clip, _ropeLinks(), IsAdmittedPlayer)) break;
+                    if (!RopeRequests.TryResolve(fromId, pkt.TargetPlayerId, pkt.Clip, _ropeLinks(), IsAdmittedPlayer,
+                            out var owner, out var next)) break;
                     if (pkt.Clip && !_ropeCreationBudget.Take(fromId)) break;
-                    var outPkt = new ServerRopeClip { FromPlayerId = fromId, TargetPlayerId = pkt.TargetPlayerId, Clip = pkt.Clip };
-                    OnRopeClip?.Invoke(fromId, pkt.TargetPlayerId, pkt.Clip);
+                    var outPkt = new ServerRopeClip { FromPlayerId = owner, TargetPlayerId = next, Clip = pkt.Clip };
+                    OnRopeClip?.Invoke(owner, next, pkt.Clip);
                     BroadcastSteamServerPacket(PacketId.ServerRopeClip, outPkt, exceptSteamId: 0, reliable: true);
                     break;
                 }
@@ -596,28 +597,58 @@ internal sealed partial class NetworkManager
         // The practice climber is not a lobby member. His tie stays on this host.
         if (PracticePartner.Is(targetPlayerId))
         {
-            if (!CanHostPracticePartner) return;
-            OnRopeClip?.Invoke(LocalPlayerId, targetPlayerId, clip);
+            if (!CanHostPracticePartner
+                || !RopeRequests.TryResolve(LocalPlayerId, targetPlayerId, clip, _ropeLinks(), _ => true,
+                    out var practiceOwner, out var practiceNext)) return;
+            OnRopeClip?.Invoke(practiceOwner, practiceNext, clip);
             return;
         }
 
         if (_steamLobby != null && _steamLobby.IsHost)
         {
-            var pkt = new ServerRopeClip { FromPlayerId = LocalPlayerId, TargetPlayerId = targetPlayerId, Clip = clip };
             if (clip && TryRefuseOutOfRangeClip(LocalPlayerId, targetPlayerId, out var refusal))
             {
                 ModLog.Info($"[RopeCouple] Refused clip {LocalPlayerId} -> {targetPlayerId}: {refusal}");
                 return;
             }
-            if (!RopeRequests.IsAllowed(LocalPlayerId, targetPlayerId, clip, _ropeLinks(), IsAdmittedPlayer)) return;
+            if (!RopeRequests.TryResolve(LocalPlayerId, targetPlayerId, clip, _ropeLinks(), IsAdmittedPlayer,
+                    out var owner, out var next)) return;
             if (clip && !_ropeCreationBudget.Take(LocalPlayerId)) return;
-            OnRopeClip?.Invoke(LocalPlayerId, targetPlayerId, clip);
-            BroadcastSteamServerPacket(PacketId.ServerRopeClip, pkt, exceptSteamId: 0, reliable: true);
+            OnRopeClip?.Invoke(owner, next, clip);
+            BroadcastSteamServerPacket(PacketId.ServerRopeClip,
+                new ServerRopeClip { FromPlayerId = owner, TargetPlayerId = next, Clip = clip }, exceptSteamId: 0, reliable: true);
             return;
         }
 
         SendSteamPacketToHost(PacketId.ClientRopeClip,
             new ClientRopeClip { TargetPlayerId = targetPlayerId, Clip = clip }, reliable: true);
+    }
+
+    /// <summary>
+    /// The practice climber's tie changes owner: the end that owned the segment now hangs
+    /// on it. False when he is not tied directly to this host, or the turned tie is refused.
+    /// </summary>
+    internal bool TryTurnPracticeTie()
+    {
+        var practice = PracticePartner.PlayerId;
+        if (!CanHostPracticePartner || !IsHandshakeComplete) return false;
+        var links = _ropeLinks();
+        int owner, next;
+        if (RopeChainRules.NextOf(LocalPlayerId, links) == practice) (owner, next) = (practice, LocalPlayerId);
+        else if (RopeChainRules.NextOf(practice, links) == LocalPlayerId) (owner, next) = (LocalPlayerId, practice);
+        else return false;
+
+        OnRopeClip?.Invoke(next, owner, false);
+        if (RopeChainRules.TryLink(owner, next, _ropeLinks(), out var turnedOwner, out var turnedNext)
+                == RopeLinkRefusal.None
+            && turnedOwner == owner && turnedNext == next)
+        {
+            OnRopeClip?.Invoke(owner, next, true);
+            return true;
+        }
+
+        OnRopeClip?.Invoke(next, owner, true);
+        return false;
     }
 
     private void SendSteamPacketToHost(PacketId id, IPacket packet, bool reliable)
@@ -652,9 +683,9 @@ internal sealed partial class NetworkManager
 
         Pitons.SendSnapshotTo(EnsureSteamRemotePlayer(steamId));
 
-        foreach (var (a, b) in _ropeLinks())
+        foreach (var (owner, next) in _ropeLinks())
             SendSteamPayload(target, BuildPayload(PacketId.ServerRopeClip,
-                new ServerRopeClip { FromPlayerId = a, TargetPlayerId = b, Clip = true }), reliable: true);
+                new ServerRopeClip { FromPlayerId = owner, TargetPlayerId = next, Clip = true }), reliable: true);
     }
 
     private void BroadcastSteamServerPacket(PacketId id, IPacket packet, ulong exceptSteamId, bool reliable)

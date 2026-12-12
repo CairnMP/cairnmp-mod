@@ -26,10 +26,10 @@ namespace CairnMultiplayerMod.Internal.Networking
         private float _localLinkX;
         private float _localLinkY;
         private float _localLinkZ;
-        private readonly Func<IEnumerable<(int a, int b)>> _ropeLinks;
+        private readonly Func<IReadOnlyList<(int Owner, int Next)>> _ropeLinks;
         public IReadOnlyDictionary<int, RemotePlayer> RemotePlayers => _remotePlayers;
 
-        internal NetworkManager(Func<IEnumerable<(int a, int b)>> ropeLinks)
+        internal NetworkManager(Func<IReadOnlyList<(int Owner, int Next)>> ropeLinks)
             => _ropeLinks = ropeLinks ?? throw new ArgumentNullException(nameof(ropeLinks));
 
         private bool _debugLoggedFirstLocalPlayerFrameSend;

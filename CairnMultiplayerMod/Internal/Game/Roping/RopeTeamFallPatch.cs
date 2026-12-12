@@ -6,9 +6,9 @@ using Il2Cpp;
 namespace CairnMultiplayerMod.Internal.Game.Roping;
 
 /// <summary>
-/// Scopes direct-rope physics. The Lifeline is deliberately left alone: Cairn only counts
-/// quickdraws on its securing rope as protection, and whatever hears "secured" then asks for
-/// the last piton. A rope between two harnesses has none to give.
+/// Lets an untie drop a climber who is dangling on the rope. Leaving a rope hang calls
+/// OnModuleStop, which null-references once the module's rope is gone, so that one stop is
+/// skipped while the untie starts the fall.
 /// </summary>
 internal static class RopeTeamFallPatch
 {
@@ -24,23 +24,12 @@ internal static class RopeTeamFallPatch
 
     private static bool _installed;
     private static int _suppressStop;
-    internal static bool IsInstalled => _installed;
 
     public static void Install()
     {
         if (_installed) return;
         try
         {
-            var fixedUpdate = AccessTools.Method(typeof(LogicalRope), nameof(LogicalRope.FixedUpdate));
-            Harmony.Patch(fixedUpdate,
-                prefix: new HarmonyMethod(typeof(RopeTeamFallPatch), nameof(BeforePhysics)),
-                postfix: new HarmonyMethod(typeof(RopeTeamFallPatch), nameof(AfterPhysics)));
-            // The rope writes its particle line from LateUpdate. That line is the
-            // straight one leaving the harnesses, so the replacement is drawn after it.
-            var lateUpdate = AccessTools.Method(typeof(LogicalRopeRenderer), nameof(LogicalRopeRenderer.LateUpdate));
-            Harmony.Patch(lateUpdate, postfix: new HarmonyMethod(typeof(RopeTeamFallPatch), nameof(AfterRender)));
-            // Leaving a rope hang calls OnModuleStop, which null-references once the
-            // module has no Cairn rope. The untie skips that stop and starts the fall.
             var skip = new HarmonyMethod(typeof(RopeTeamFallPatch), nameof(SkipBrokenStop));
             foreach (var module in RopeHangModules)
             {
@@ -54,13 +43,12 @@ internal static class RopeTeamFallPatch
         catch (Exception ex)
         {
             Harmony.UnpatchSelf();
-            ModLog.Warning("[RopeTeam] Direct-rope hooks unavailable: " + ex.Message);
+            ModLog.Warning("[RopeTeam] Rope-hang drop hook unavailable: " + ex.Message);
         }
     }
 
     public static void Uninstall()
     {
-        RopeInterop.ReleaseAllAnchors();
         Harmony.UnpatchSelf();
         _installed = false;
     }
@@ -84,10 +72,4 @@ internal static class RopeTeamFallPatch
     }
 
     private static bool SkipBrokenStop() => _suppressStop == 0;
-
-    private static bool BeforePhysics(LogicalRope __instance) => RopeInterop.BeforeRopePhysics(__instance);
-
-    private static void AfterPhysics(LogicalRope __instance) => RopeInterop.AfterRopePhysics(__instance);
-
-    private static void AfterRender(LogicalRopeRenderer __instance) => RopeInterop.AfterRopeRendered(__instance);
 }

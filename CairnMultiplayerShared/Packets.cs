@@ -295,6 +295,8 @@ public struct ClientPitonPlaced : IPacket
     public byte Quality; // PitonExecutionQuality
     public int PitonHp;
     public int ItemId; // InventoryItemStringId (just an int)
+    /// <summary>The climber whose lifeline holds the piton: the owner of the rope segment it is on.</summary>
+    public int RopeOwnerId;
 
     public void Serialize(BinaryWriter w)
     {
@@ -304,6 +306,7 @@ public struct ClientPitonPlaced : IPacket
         w.Write(Quality);
         w.Write(PitonHp);
         w.Write(ItemId);
+        w.Write(RopeOwnerId);
     }
 
     public void Deserialize(BinaryReader r)
@@ -314,6 +317,7 @@ public struct ClientPitonPlaced : IPacket
         Quality = r.ReadByte();
         PitonHp = r.ReadInt32();
         ItemId = r.ReadInt32();
+        RopeOwnerId = r.ReadInt32();
     }
 }
 
@@ -356,7 +360,8 @@ public struct ClientClimbotFrame : IPacket
 
 /// <summary>
 /// The client requests to rope up (Clip=true) or unrope (Clip=false) with another
-/// player. The host relays it as ServerRopeClip to everyone.
+/// player. The host decides which of the two owns the segment and relays the result as
+/// ServerRopeClip to everyone.
 /// </summary>
 public struct ClientRopeClip : IPacket
 {
@@ -528,6 +533,8 @@ public struct ServerPitonPlaced : IPacket
     public byte Quality;
     public int PitonHp;
     public int ItemId;
+    /// <summary>The climber whose lifeline holds the piton, as the host accepted it.</summary>
+    public int RopeOwnerId;
 
     public void Serialize(BinaryWriter w)
     {
@@ -539,6 +546,7 @@ public struct ServerPitonPlaced : IPacket
         w.Write(Quality);
         w.Write(PitonHp);
         w.Write(ItemId);
+        w.Write(RopeOwnerId);
     }
 
     public void Deserialize(BinaryReader r)
@@ -551,6 +559,7 @@ public struct ServerPitonPlaced : IPacket
         Quality = r.ReadByte();
         PitonHp = r.ReadInt32();
         ItemId = r.ReadInt32();
+        RopeOwnerId = r.ReadInt32();
     }
 }
 
@@ -640,9 +649,9 @@ public struct ServerTeleport : IPacket
 }
 
 /// <summary>
-/// Host relay of a rope-up (Clip=true) or unrope (Clip=false) between two players.
-/// Each client keeps the set of active links and renders one rope per link.
-/// FromPlayerId/TargetPlayerId identify the two endpoints.
+/// Host decision on a rope segment: tied (Clip=true) or untied (Clip=false).
+/// FromPlayerId owns the segment: the rope and its pitons are on their lifeline.
+/// TargetPlayerId is the next climber, tied where Climbot would be.
 /// </summary>
 public struct ServerRopeClip : IPacket
 {

@@ -11,30 +11,50 @@ using UnityEngine.InputSystem;
 
 namespace CairnMultiplayerMod.Internal.Game.Roping;
 
+/// <summary>
+/// The local climber's ties: the key that ties and unties, the safety teardowns, the roles
+/// read from the climbers' heights, and the segments kept in step with the tie.
+/// </summary>
 internal sealed class RopeCoupleController
 {
     /// <summary>How long a fresh death counts as undecided: the game rules on the death screen
     /// a moment after the body goes limp, and the rope must not be cut before it has.</summary>
     private const float DeathDecisionGraceSeconds = 2f;
 
+    /// <summary>How often the roles, the marks and the rope's reach are read again.</summary>
+    private const float RoleRefreshSeconds = 0.2f;
+
+    /// <summary>
+    /// Room past the rope's length before a tie is called broken. A caught fall stretches
+    /// the rope a little; a teleport or a story scene moves a climber much further.
+    /// </summary>
+    private const float OverLengthSlackMeters = 5f;
+
     internal const string ToggleKeyName = "L";
     private static readonly Key ToggleKey = System.Enum.Parse<Key>(ToggleKeyName);
 
     private readonly NetworkManager _network;
     private readonly RuntimeState _state;
+    private readonly System.Func<int, bool> _isHanging;
 
     // Hard teardown is broadcast once per episode to avoid reliable-packet spam.
     private bool _ropeHardTornDown;
     private bool _unclippedForDeath;
-    private bool _partnerWasFalling;
-    private bool _practiceAttachRefused;
     private float _deadSince = -1f;
+    private float _nextRoleRefreshAt;
+    private int _headId;
+    private int _tailId;
     private readonly List<PracticePartner.LinkCandidate> _linkCandidates = new();
+    private readonly List<int> _neighbours = new();
+    private readonly List<int> _climbers = new();
+    private readonly HashSet<int> _fallingNeighbours = new();
+    private readonly HashSet<int> _neighboursOnWall = new();
 
     internal RopeCoupleController(NetworkManager network, RuntimeState state)
     {
         _network = network;
         _state = state ?? throw new System.ArgumentNullException(nameof(state));
+        _isHanging = IsHanging;
     }
 
     internal void Tick()
@@ -46,33 +66,35 @@ internal sealed class RopeCoupleController
             return;
         }
 
-        // A story scene is advertised as loading, and this still has to see her leave the spot.
-        RopeInterop.TickCutsceneStaff(_network, _state.LocalPlayerState == PlayerState.InGame, Time.unscaledTime);
+        RopeTeamRoles.SetLocalPlayer(_network.LocalPlayerId);
 
         // Teardown must remain reachable outside InGame.
         if (!TickRopeSafety() || _state.LocalPlayerState != PlayerState.InGame)
         {
             // A disconnect ends the tie and then leaves the world running. The hang
-            // still has to finish after the pitons are off the rope.
-            if (_state.LocalPlayerState == PlayerState.InGame && !TeamAnchorSession.IsLinked)
+            // still has to finish once the segment is down.
+            if (_state.LocalPlayerState == PlayerState.InGame && !RopeLinkState.IsTied(SelfId()))
                 RopeInterop.FinishLeavingUntie();
             RopeClipPrompt.Hide();
             RopeRoleMarks.Hide();
             return;
         }
 
+        var self = _network.LocalPlayerId;
         if (!InputCaptureState.IsKeyboardCaptured)
             HandleRopeClipInput();
-        TeamAnchorSession.ReconcileLink();
-        TickRopeTeam();
-        TickUnanchoredFall();
+        RopeInterop.TickSharedRope(self, _isHanging);
+        if (Time.unscaledTime >= _nextRoleRefreshAt)
+        {
+            _nextRoleRefreshAt = Time.unscaledTime + RoleRefreshSeconds;
+            UntieOverLength(self);
+            RefreshRoles(self);
+        }
+
+        TickUnanchoredFall(self);
         RopeInterop.TickPartnerFall(_network);
         TickRopePrompt();
-        RopeRoleMarks.Present(
-            _network.LocalPlayerId,
-            TeamAnchorSession.LeaderId,
-            TeamAnchorSession.FollowerId,
-            RemotePlayerManager.ShowNames);
+        RopeRoleMarks.Present(self, _headId, _tailId, RemotePlayerManager.ShowNames);
     }
 
     /// <summary>
@@ -138,8 +160,8 @@ internal sealed class RopeCoupleController
             case RopeSafetyAction.ReleaseAnchors:
                 // Leave _ropeHardTornDown as it is. Clearing it here made the next hard
                 // frame tear the rope down again.
-                if (RopeInterop.HasRopeTeamAnchors)
-                    RopeInterop.ReleaseAllAnchors();
+                if (RopeInterop.HasSegments)
+                    RopeInterop.DetachAllSegments();
                 return false;
 
             default:
@@ -148,26 +170,20 @@ internal sealed class RopeCoupleController
         }
     }
 
-    /// <summary>One voluntary unclip. A planted staff holds the chain. Anything else clears it.</summary>
+    /// <summary>One voluntary unclip from every neighbour.</summary>
     private void UnclipHeldDeath()
     {
         int self = _network.LocalPlayerId;
-        var partners = new List<int>();
-        foreach (var (a, b) in RopeLinkState.Links())
-        {
-            if (a == self) partners.Add(b);
-            else if (b == self) partners.Add(a);
-        }
-
-        if (partners.Count == 0) return;
-        foreach (var partner in partners)
-            ReleaseClip(self, partner);
-        ModLog.Info($"[RopeCouple] Unclipped {partners.Count} link(s): a climber died");
+        RopeLinkState.CopyNeighbours(self, _neighbours);
+        if (_neighbours.Count == 0) return;
+        foreach (var neighbour in _neighbours)
+            ReleaseClip(self, neighbour);
+        ModLog.Info($"[RopeCouple] Unclipped {_neighbours.Count} link(s): a climber died");
     }
 
     /// <summary>
-    /// The other climber left. Untie before their body is destroyed, or the rope goes
-    /// with it and a hang has nothing to leave. Someone who was not the partner is ignored.
+    /// A climber left. Untie before their ghost is destroyed, so a hang on that rope is
+    /// dropped while the rope is still there. Someone not tied to this climber is ignored.
     /// </summary>
     internal void PartnerLeft(int playerId)
     {
@@ -176,67 +192,40 @@ internal sealed class RopeCoupleController
             self,
             playerId,
             RopeInterop.LocalClimberIsHanging(),
-            () => RopeInterop.PrepareUntie(playerId, self, TeamAnchorSession.IsLocalLeader, localUntied: false));
+            () => RopeInterop.PrepareUntie(playerId, localUntied: false));
+        PartnerFallSession.Forget(playerId);
         if (!untied) return;
-        ReleaseRopeAfterUntie();
-        RopeInterop.StopHoldingPartner();
+        if (!RopeLinkState.IsTied(self)) RopeInterop.StopHoldingPartner();
         ModLog.Info($"[RopeCouple] Untied from player {playerId}: they left");
     }
 
     private void TearDownAllLocalRopeLinks(string reason, bool notify)
     {
         var self = SelfId();
-        var partners = PartnerIds(self);
+        RopeLinkState.CopyNeighbours(self, _neighbours);
+        var count = _neighbours.Count;
         var canNotify = notify && _network.IsConnected && _network.IsHandshakeComplete;
         RopeDisconnect.EndSession(
             self,
-            partners,
+            _neighbours,
             RopeInterop.LocalClimberIsHanging(),
-            partner =>
+            neighbour =>
             {
                 // This climber did not press the cut, so a hang is dropped and the grip is not refilled.
-                RopeInterop.PrepareUntie(partner, self, TeamAnchorSession.IsLocalLeader, localUntied: false);
-                if (!canNotify) return;
-                TopAnchorSession.RequestDrop();
-                RopeInterop.SendTopAnchorDrop(_network);
-                _network.SendRopeClip(partner, false);
+                RopeInterop.PrepareUntie(neighbour, localUntied: false);
+                if (canNotify) _network.SendRopeClip(neighbour, false);
             },
-            ReleaseRopeAfterUntie);
+            RopeInterop.DetachAllSegments);
         RopeInterop.StopHoldingPartner();
-        if (partners.Count == 0) return;
-        ModLog.Info($"[RopeCouple] Auto-unclipped {partners.Count} link(s): {reason}");
+        if (count == 0) return;
+        ModLog.Info($"[RopeCouple] Auto-unclipped {count} link(s): {reason}");
     }
 
     /// <summary>Who this client is. After the socket resets, the tie still remembers.</summary>
     private int SelfId()
     {
         var self = _network.LocalPlayerId;
-        return self > 0 ? self : TeamAnchorSession.LocalPlayerId;
-    }
-
-    private static List<int> PartnerIds(int self)
-    {
-        var partners = new List<int>();
-        if (self <= 0) return partners;
-        foreach (var (a, b) in RopeLinkState.Links())
-        {
-            if (a == self) partners.Add(b);
-            else if (b == self) partners.Add(a);
-        }
-
-        if (!TeamAnchorSession.IsLinked) return partners;
-        var leader = TeamAnchorSession.LeaderId;
-        var follower = TeamAnchorSession.FollowerId;
-        var other = leader == self ? follower : follower == self ? leader : -1;
-        if (other > 0 && other != self && !partners.Contains(other))
-            partners.Add(other);
-        return partners;
-    }
-
-    private static void ReleaseRopeAfterUntie()
-    {
-        if (RopeInterop.HasRopeTeamAnchors)
-            RopeInterop.ReleaseAllAnchors();
+        return self > 0 ? self : RopeTeamRoles.LocalPlayerId;
     }
 
     private void HandleRopeClipInput()
@@ -247,20 +236,17 @@ internal sealed class RopeCoupleController
             && !ModControllerInput.WasPressed(ControllerShortcut.ToggleRope))
             return;
 
-        // An existing rope must always be releasable, including at zero slack.
-        // PartnerOf returns -1 when this climber has no partner.
+        // A tied climber unties from every neighbour, including at zero slack.
         int self = _network.LocalPlayerId;
-        int linkedPartner = RopeLinkState.PartnerOf(self);
-        if (linkedPartner != -1)
+        RopeLinkState.CopyNeighbours(self, _neighbours);
+        if (_neighbours.Count > 0)
         {
-            ReleaseClip(self, linkedPartner);
-            ModLog.Info($"[RopeCouple] Unclip from player {linkedPartner}");
-            return;
-        }
+            foreach (var neighbour in _neighbours)
+            {
+                ReleaseClip(self, neighbour);
+                ModLog.Info($"[RopeCouple] Unclip from player {neighbour}");
+            }
 
-        if (TeamAnchorSession.StaffHoldsPitch && TeamAnchorSession.IsLocalFollower)
-        {
-            ModLog.Info("[RopeCouple] Link pressed — the staff is holding the pitch.");
             return;
         }
 
@@ -302,17 +288,6 @@ internal sealed class RopeCoupleController
             return;
         }
 
-        if (RopeLinkState.IsLinked(self, bestId))
-        {
-            ReleaseClip(self, bestId);
-            ModLog.Info($"[RopeCouple] Unclip from player {bestId}");
-            return;
-        }
-
-        int current = RopeLinkState.PartnerOf(self);
-        if (current != -1 && current != bestId)
-            ReleaseClip(self, current);
-
         _network.SendRopeClip(bestId, true);
         ModLog.Info($"[RopeCouple] Clip to player {bestId} at {bestDist:F1}m");
     }
@@ -334,14 +309,9 @@ internal sealed class RopeCoupleController
             return;
         }
 
-        var linked = RopeLinkState.PartnerOf(_network.LocalPlayerId) != -1;
-        var pitchHeld = TeamAnchorSession.StaffHoldsPitch && TeamAnchorSession.IsLocalFollower;
+        var linked = RopeLinkState.IsTied(_network.LocalPlayerId);
         RopeClipPrompt.Tick(
-            RopeClipPromptPolicy.ShouldShow(
-                linked,
-                !linked && HasClipTargetInRange(),
-                inputAvailable,
-                pitchHeld),
+            RopeClipPromptPolicy.ShouldShow(linked, !linked && HasClipTargetInRange(), inputAvailable),
             RopeClipPrompt.Label);
     }
 
@@ -374,85 +344,116 @@ internal sealed class RopeCoupleController
         return pad != null && !pad.selectButton.isPressed && pad.rightStickButton.wasPressedThisFrame;
     }
 
-    private void ReleaseClip(int self, int partner)
+    private void ReleaseClip(int self, int other)
     {
-        var untie = RopeInterop.PrepareUntie(self, partner, TeamAnchorSession.IsLocalLeader, localUntied: true);
-        if (untie.HoldStaff && TeamAnchorSession.IsLocalLeader && TopAnchorSession.HasStick)
-        {
-            TopAnchorSession.RequestHold();
-            // The partnership ends before the link drops, so the same frame cannot
-            // release the chain. The pitons stay clipped for the follower.
-            TeamAnchorSession.EndPartnership();
-            RopeInterop.SendTopAnchorLeave(_network);
-        }
-
-        _network.SendRopeClip(partner, false);
-        RopeLinkState.Apply(self, partner, false);
-        RopeInterop.ReleaseAllAnchors();
+        RopeInterop.PrepareUntie(other, localUntied: true);
+        _network.SendRopeClip(other, false);
+        RopeLinkState.Apply(self, other, false);
     }
 
-    private void TickRopeTeam()
+    /// <summary>
+    /// A neighbour further away than the rope reaches has been moved by the game: a
+    /// teleport, a story scene, a respawn. The tie ends, and the climbers tie again.
+    /// </summary>
+    private void UntieOverLength(int self)
     {
-        int self = _network.LocalPlayerId;
-        int partner = RopeLinkState.PartnerOf(self);
-
-        // The staff is the top of the rope. Putting the harness rope back would drag it
-        // across the mountain to wherever the scene took the leader.
-        if (TeamAnchorSession.LeaderLeft)
+        RopeLinkState.CopyNeighbours(self, _neighbours);
+        if (_neighbours.Count == 0) return;
+        if (!RopeInterop.TryGetClimberPosition(self, out var here)) return;
+        var reach = RopeInterop.TeamRopeMeters + OverLengthSlackMeters;
+        foreach (var neighbour in _neighbours)
         {
-            if (RopeInterop.HasRopeTeamAnchors) RopeInterop.ReleaseAllAnchors();
+            if (!RopeInterop.TryGetClimberPosition(neighbour, out var there)) continue;
+            var distance = Vector3.Distance(here, there);
+            if (distance <= reach) continue;
+            ReleaseClip(self, neighbour);
+            ModLog.Info($"[RopeCouple] Untied from player {neighbour}: {distance:F0} m apart, past the rope's {reach:F0} m");
+        }
+    }
+
+    /// <summary>
+    /// The local role, and the head and tail marks of this climber's rope: the highest
+    /// climber places, the lowest takes up, as in Cairn.
+    /// </summary>
+    private void RefreshRoles(int self)
+    {
+        var links = RopeLinkState.Links;
+        var tied = RopeLinkState.IsTied(self);
+        var middle = RopeChainRules.IsMiddle(self, links);
+        var height = float.NaN;
+        var neighbourHeight = float.NaN;
+        if (tied && !middle
+            && RopeInterop.TryGetClimberHeight(self, out var mine)
+            && RopeInterop.TryGetClimberHeight(RopeChainRules.EndNeighbourOf(self, links), out var theirs))
+        {
+            height = mine;
+            neighbourHeight = theirs;
+        }
+
+        RopeTeamRoles.SetRole(RopeChainRules.RoleOf(tied, middle, height, neighbourHeight, RopeTeamRoles.LocalRole));
+        FindRopeEnds(self);
+    }
+
+    private void FindRopeEnds(int self)
+    {
+        _headId = 0;
+        _tailId = 0;
+        RopeChainRules.CopyClimbersOnRope(self, RopeLinkState.Links, _climbers);
+        if (_climbers.Count < 2) return;
+        var highest = float.NegativeInfinity;
+        var lowest = float.PositiveInfinity;
+        foreach (var climber in _climbers)
+        {
+            if (!RopeInterop.TryGetClimberHeight(climber, out var height)) continue;
+            if (height > highest) { highest = height; _headId = climber; }
+            if (height < lowest) { lowest = height; _tailId = climber; }
+        }
+    }
+
+    /// <summary>A climber whose weight the rope is holding: its length stays where it is.</summary>
+    private bool IsHanging(int playerId)
+    {
+        if (playerId == _network.LocalPlayerId) return RopeInterop.LocalClimberIsHanging();
+        if (PartnerFallSession.PoseOf(playerId) == PartnerPose.Hanging) return true;
+        return _network.RemotePlayers.TryGetValue(playerId, out var remote) && remote != null && remote.HasPlayerFrame
+            && PawnCaptureInterop.GetPawnStateFromFrame(remote.PlayerFrame) == NetFrame.PawnStateType.Falling;
+    }
+
+    /// <summary>
+    /// A neighbour who starts an unsecured fall takes this climber too when the segment
+    /// between them holds no piton: off the wall, or off their feet on the ground.
+    /// </summary>
+    private void TickUnanchoredFall(int self)
+    {
+        RopeLinkState.CopyNeighbours(self, _neighbours);
+        if (_neighbours.Count == 0)
+        {
+            _fallingNeighbours.Clear();
+            _neighboursOnWall.Clear();
             return;
         }
 
-        if (partner == -1 || !_network.RemotePlayers.TryGetValue(partner, out var remote)
-            || remote == null || remote.State != PlayerState.InGame
-            || !RemotePlayerManager.TryGetGhostHarness(partner, out var partnerAnchor))
+        foreach (var neighbour in _neighbours)
         {
-            if (RopeInterop.HasRopeTeamAnchors) RopeInterop.ReleaseAllAnchors();
-            return;
-        }
-
-        if (!RopeInterop.UpdateRopeTeamAnchor(partner, partnerAnchor))
-        {
-            // A refused native rope must not wipe the practice chain. Real partners still untie.
-            if (PracticePartner.Is(partner))
+            var state = _network.RemotePlayers.TryGetValue(neighbour, out var remote) && remote != null
+                        && remote.HasPlayerFrame
+                ? PawnCaptureInterop.GetPawnStateFromFrame(remote.PlayerFrame)
+                : NetFrame.PawnStateType.Invalid;
+            if (state != NetFrame.PawnStateType.Falling)
             {
-                if (_practiceAttachRefused) return;
-                _practiceAttachRefused = true;
-                ModLog.Warning("[RopeCouple] Practice rope attachment was refused; the link stays.");
-                return;
+                _fallingNeighbours.Remove(neighbour);
+                if (state == NetFrame.PawnStateType.Climbing) _neighboursOnWall.Add(neighbour);
+                else if (state != NetFrame.PawnStateType.Invalid) _neighboursOnWall.Remove(neighbour);
+                continue;
             }
 
-            _practiceAttachRefused = false;
-            ReleaseClip(self, partner);
-            ModLog.Warning("[RopeCouple] Rope attachment was refused; the link has been released.");
-            return;
+            if (!_fallingNeighbours.Add(neighbour)) continue;
+            var owner = RopeLinkState.NextOf(self) == neighbour ? self : neighbour;
+            var reaction = UnanchoredFallPolicy.React(
+                RopeInterop.SegmentHasPitons(owner), RopeInterop.LocalFooting(), _neighboursOnWall.Contains(neighbour));
+            if (reaction == UnanchoredFall.OffTheWall) RopeInterop.FallUnsecuredWithPartner();
+            else if (reaction == UnanchoredFall.OffTheirFeet) RopeInterop.PullOffFeet();
         }
-
-        _practiceAttachRefused = false;
-    }
-
-    private void TickUnanchoredFall()
-    {
-        if (!TeamAnchorSession.IsLinked || TeamAnchorSession.HasProtection)
-        {
-            _partnerWasFalling = false;
-            return;
-        }
-
-        var partner = RopeLinkState.PartnerOf(_network.LocalPlayerId);
-        if (partner == -1 || !_network.RemotePlayers.TryGetValue(partner, out var remote)
-            || remote == null || !remote.HasPlayerFrame)
-        {
-            _partnerWasFalling = false;
-            return;
-        }
-
-        var falling = PawnCaptureInterop.GetPawnStateFromFrame(remote.PlayerFrame)
-            == NetFrame.PawnStateType.Falling;
-        if (falling && !_partnerWasFalling)
-            RopeInterop.FallUnsecuredWithPartner();
-        _partnerWasFalling = falling;
     }
 
     internal void ClearLinks()
@@ -461,14 +462,15 @@ internal sealed class RopeCoupleController
         RopeRoleMarks.Hide();
         // The socket may already be down. Still drop a hang before the rope is released.
         TearDownAllLocalRopeLinks("session ended", notify: false);
+        RopeInterop.DetachAllSegments();
         RopeLinkState.Clear();
-        if (TeamAnchorSession.PitchRemains)
-            TeamAnchorSession.Clear();
-        TeamAnchorSession.DisarmRules();
-        ReleaseRopeAfterUntie();
+        RopeTeamRoles.Disarm();
         RopeInterop.StopHoldingPartner();
         _ropeHardTornDown = false;
-        _partnerWasFalling = false;
+        _fallingNeighbours.Clear();
+        _neighboursOnWall.Clear();
+        _headId = 0;
+        _tailId = 0;
     }
 
     /// <summary>Logical links intentionally survive scene streaming and clear only on disconnect.</summary>

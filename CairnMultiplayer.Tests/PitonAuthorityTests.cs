@@ -17,7 +17,7 @@ public sealed class PitonAuthorityTests
         var authority = new PitonAuthority(sink, _ => spawns++, _ => { });
         PlaceFromClient(authority, playerId: 10, clientPitonId: 0);
         authority.HandleHostPitonPlaced(1, new ClientPitonPlaced {
-            PitonId = 0, RotW = 1, Quality = 1, PitonHp = 100, ItemId = 5 });
+            PitonId = 0, RotW = 1, Quality = 1, PitonHp = 100, ItemId = 5, RopeOwnerId = 1 });
         authority.SendSnapshotTo(20);
         Assert.Equal(0, spawns); Assert.Empty(sink.Broadcasts); Assert.Empty(sink.Sends);
     }
@@ -158,7 +158,7 @@ public sealed class PitonAuthorityTests
         var recoveredLocally = new List<uint>();
         var despawned = 0;
         var authority = new PitonAuthority(sink, _ => { }, _ => despawned++, null, recoveredLocally.Add);
-        authority.HandleHostPitonPlaced(1, Placement(clientPitonId: 3));
+        authority.HandleHostPitonPlaced(1, Placement(clientPitonId: 3, ropeOwnerId: 1));
         var authId = ((ServerPitonPlaced)sink.Broadcasts[0].Packet).PitonId;
 
         Send(authority, 20, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
@@ -200,7 +200,7 @@ public sealed class PitonAuthorityTests
     {
         var sink = new RecordingSink();
         var authority = new PitonAuthority(sink, _ => { }, _ => { });
-        authority.HandleHostPitonPlaced(1, Placement(clientPitonId: 3));
+        authority.HandleHostPitonPlaced(1, Placement(clientPitonId: 3, ropeOwnerId: 1));
         PlaceFromClient(authority, playerId: 10, clientPitonId: 7);
 
         var copies = new List<ServerPitonPlaced>();
@@ -212,7 +212,87 @@ public sealed class PitonAuthorityTests
         Assert.True(PitonAuthority.IsOtherClimbersPiton(10, 1));
     }
 
-    private static ClientPitonPlaced Placement(uint clientPitonId) => new()
+    [Fact]
+    public void APitonGoesOnlyOnALifelineThePlacerIsTiedBehind()
+    {
+        var sink = new RecordingSink();
+        var links = new List<(int Owner, int Next)> { (10, 20) };
+        var authority = new PitonAuthority(sink, _ => { }, _ => { }, () => 0, null, () => links, null);
+
+        PlaceFromClient(authority, playerId: 30, clientPitonId: 1, ropeOwnerId: 10);
+        PlaceFromClient(authority, playerId: 10, clientPitonId: 2, ropeOwnerId: 20);
+        PlaceFromClient(authority, playerId: 20, clientPitonId: 3, ropeOwnerId: 0);
+        Assert.Empty(sink.Broadcasts);
+
+        PlaceFromClient(authority, playerId: 20, clientPitonId: 4, ropeOwnerId: 10);
+        PlaceFromClient(authority, playerId: 30, clientPitonId: 5, ropeOwnerId: 30);
+        Assert.Equal(2, sink.Broadcasts.Count);
+        Assert.Equal(10, ((ServerPitonPlaced)sink.Broadcasts[0].Packet).RopeOwnerId);
+    }
+
+    [Fact]
+    public void ATiedRopesPitonIsTakenUpOnlyFromThatRopeAndWithinReach()
+    {
+        var sink = new RecordingSink();
+        var links = new List<(int Owner, int Next)> { (10, 20) };
+        var positions = new Dictionary<int, (float X, float Y, float Z)>
+        {
+            [20] = (1f, 2f, 3f + RopeChainRules.RecoverReachMeters + 1f),
+            [30] = (1f, 2f, 3f),
+        };
+        bool Position(int id, out float x, out float y, out float z)
+        {
+            var known = positions.TryGetValue(id, out var p);
+            (x, y, z) = p;
+            return known;
+        }
+
+        var authority = new PitonAuthority(sink, _ => { }, _ => { }, () => 0, null, () => links, Position);
+        PlaceFromClient(authority, playerId: 10, clientPitonId: 7, ropeOwnerId: 10);
+        var authId = ((ServerPitonPlaced)sink.Broadcasts[0].Packet).PitonId;
+
+        // Another rope's climber, standing on it, cannot take it.
+        Send(authority, 30, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
+        // The partner is on that rope, but too far away.
+        Send(authority, 20, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
+        // An unknown position is out of reach.
+        Send(authority, 40, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
+        Assert.Single(sink.Broadcasts);
+
+        positions[20] = (1f, 2f, 3f);
+        Send(authority, 20, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
+        Assert.Equal(PacketId.ServerPitonRemoved, sink.Broadcasts[1].Id);
+    }
+
+    [Fact]
+    public void TheRopesOwnerTakesUpAPitonOnTheirRopeFromAfar()
+    {
+        var sink = new RecordingSink();
+        var links = new List<(int Owner, int Next)>();
+        bool FarAway(int id, out float x, out float y, out float z)
+        {
+            (x, y, z) = (1f, 2f, 3f + RopeChainRules.RecoverReachMeters + 50f);
+            return true;
+        }
+
+        var refusals = new List<string>();
+        var authority = new PitonAuthority(sink, _ => { }, _ => { }, () => 0, null, () => links, FarAway,
+            (_, _, reason) => refusals.Add(reason));
+        // The partner clipped it into player 10's rope while tied; they have since untied.
+        links.Add((10, 20));
+        PlaceFromClient(authority, playerId: 20, clientPitonId: 7, ropeOwnerId: 10);
+        links.Clear();
+        var authId = ((ServerPitonPlaced)sink.Broadcasts[0].Packet).PitonId;
+
+        Send(authority, 30, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
+        Assert.Equal(new[] { "out of reach" }, refusals);
+
+        Send(authority, 10, PacketId.ClientPitonRecovered, new ClientPitonRecovered { PitonId = authId });
+        Assert.Equal(PacketId.ServerPitonRemoved, sink.Broadcasts[1].Id);
+        Assert.Single(refusals);
+    }
+
+    private static ClientPitonPlaced Placement(uint clientPitonId, int ropeOwnerId) => new()
     {
         PitonId = clientPitonId,
         PosX = 1f,
@@ -222,6 +302,7 @@ public sealed class PitonAuthorityTests
         Quality = 1,
         PitonHp = 100,
         ItemId = 5,
+        RopeOwnerId = ropeOwnerId,
     };
 
     private static void Send(PitonAuthority authority, int playerId, PacketId id, IPacket packet)
@@ -235,26 +316,10 @@ public sealed class PitonAuthorityTests
     }
 
     private static void PlaceFromClient(PitonAuthority authority, int playerId, uint clientPitonId)
-    {
-        var packet = new ClientPitonPlaced
-        {
-            PitonId = clientPitonId,
-            PosX = 1f,
-            PosY = 2f,
-            PosZ = 3f,
-            RotW = 1f,
-            Quality = 1,
-            PitonHp = 100,
-            ItemId = 5,
-        };
+        => PlaceFromClient(authority, playerId, clientPitonId, ropeOwnerId: playerId);
 
-        using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
-            packet.Serialize(writer);
-        stream.Position = 0;
-        using var reader = new BinaryReader(stream);
-        authority.OnClientPacket(playerId, PacketId.ClientPitonPlaced, reader);
-    }
+    private static void PlaceFromClient(PitonAuthority authority, int playerId, uint clientPitonId, int ropeOwnerId)
+        => Send(authority, playerId, PacketId.ClientPitonPlaced, Placement(clientPitonId, ropeOwnerId));
 
     private sealed class RecordingSink : IAuthoritativeSink
     {

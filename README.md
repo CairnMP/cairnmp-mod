@@ -31,13 +31,13 @@ base URL for local testing with `CAIRNMP_API_URL`.
 
 > [!IMPORTANT]
 > Every player in a lobby must use a compatible CairnMP build. The current wire
-> protocol is **18**; lobby admission may also require the exact mod version.
+> protocol is **19**; lobby admission may also require the exact mod version.
 
 ## Features
 
 | Area | Included functionality |
 | --- | --- |
-| Climbing | Two climbers on one rope. Only the leader places pitons. Untying takes those pitons off the rope; they stay in the rock. With none left on the rope, a fall drops both |
+| Climbing | Up to eight climbers on one rope, held by Cairn's own belay. The highest climber places pitons, the lowest takes them back, and a climber in the middle passes them along. Untied climbers place and take freely |
 | Players | Position, animation, cosmetics, lamps, hand and finger poses |
 | World | Weather, time of day, pitons, shared ground items, and world pings |
 | Communication | In-game chat, completion, host commands, and experimental proximity voice |
@@ -85,9 +85,8 @@ a practice climber beside the host. `H` switches places with him. You climb
 from his spot with the normal controls, and the body you leave stays there.
 Switching back puts you on the same holds. Leaving the wall stands you where
 he stood. A spot in the air hovers instead of dropping you.
-`H` again puts you back. Switching places leaves every piton on the rope, so
-the follower can take the ones above the anchor. A planted staff is not one
-of them. A piton on the rope catches a fall.
+`H` again puts you back. Switching places while tied also hands the rope over,
+so you climb on his rope and its pitons catch your fall.
 
 | Controller shortcut | Action |
 | --- | --- |
