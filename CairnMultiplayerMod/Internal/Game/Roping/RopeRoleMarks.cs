@@ -7,9 +7,9 @@ using UnityEngine.Rendering;
 namespace CairnMultiplayerMod.Internal.Game.Roping;
 
 /// <summary>
-/// The two marks above a tied pair. The leader's is a little cairn, the follower's
-/// one flat stone, both in the held rope's brown. They face the camera and they
-/// are not labels, piton colors, or player colors.
+/// The two marks above the ends of a rope. The head's is a little cairn, the tail's one
+/// flat stone, both in the held rope's brown. They face the camera and they are not
+/// labels, piton colors, or player colors.
 /// </summary>
 internal static class RopeRoleMarks
 {
@@ -46,9 +46,9 @@ internal static class RopeRoleMarks
     private static Material _material;
     private static bool _shaderMissingLogged;
 
-    internal static void Present(int localId, int leaderId, int followerId, bool namesShown)
+    internal static void Present(int localId, int headId, int tailId, bool namesShown)
     {
-        if (!RopeRoleMarkPolicy.Visible(leaderId, followerId, namesShown))
+        if (!RopeRoleMarkPolicy.Visible(headId, tailId, namesShown))
         {
             Hide();
             return;
@@ -56,8 +56,8 @@ internal static class RopeRoleMarks
 
         try
         {
-            Place(ref _cairn, localId, leaderId, CairnWidths, "CairnMP Leader Mark");
-            Place(ref _stone, localId, followerId, StoneWidths, "CairnMP Follower Mark");
+            Place(ref _cairn, localId, headId, CairnWidths, "CairnMP Head Mark");
+            Place(ref _stone, localId, tailId, StoneWidths, "CairnMP Tail Mark");
         }
         catch (Exception exception)
         {
@@ -222,7 +222,7 @@ internal static class RopeRoleMarks
 
         if (_shaderMissingLogged) return null;
         _shaderMissingLogged = true;
-        ModLog.Warning("[RopeTeam] No usable shader found; the leader and follower marks stay hidden.");
+        ModLog.Warning("[RopeTeam] No usable shader found; the head and tail marks stay hidden.");
         return null;
     }
 }

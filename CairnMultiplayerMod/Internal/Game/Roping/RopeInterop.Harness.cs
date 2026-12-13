@@ -55,6 +55,24 @@ internal static partial class RopeInterop
     /// `skeletonAttachPointRoot` if GetAttachPosition returns the origin (harness not
     /// yet initialized / physics inactive on the ghost side).
     /// </summary>
+    /// <summary>A climber's harness, here or on their ghost. Cairn's rope head is the highest one.</summary>
+    internal static bool TryGetClimberPosition(int playerId, out Vector3 position)
+    {
+        position = default;
+        Harness harness = null;
+        if (playerId == RopeTeamRoles.LocalPlayerId) harness = ResolveLocalHarness();
+        else if (Players.RemotePlayerManager.TryGetGhostHarness(playerId, out var ghost)) harness = ghost;
+        return TryGetHarnessAttachPosition(harness, out position);
+    }
+
+    internal static bool TryGetClimberHeight(int playerId, out float height)
+    {
+        height = 0f;
+        if (!TryGetClimberPosition(playerId, out var position)) return false;
+        height = position.y;
+        return true;
+    }
+
     public static bool TryGetHarnessAttachPosition(Harness harness, out Vector3 pos)
     {
         pos = default;

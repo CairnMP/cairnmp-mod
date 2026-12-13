@@ -147,15 +147,6 @@ public partial class Mod
         if (CrashHandler.IsFatal) return;
         try
         {
-            Internal.Game.Roping.TopAnchorPlant.Apply();
-        }
-        catch (Exception exception)
-        {
-            ModLog.SuppressedException("rope.staff-plant", exception);
-        }
-
-        try
-        {
             Internal.Game.Roping.RopeClipPrompt.ApplyLabel();
         }
         catch (Exception exception)
@@ -378,7 +369,7 @@ public partial class Mod
     /// <summary>Gathered once a frame while the radial menu is open.</summary>
     private RadialContext BuildRadialContext()
     {
-        var ropeAttached = Network != null && RopeLinkState.PartnerOf(Network.LocalPlayerId) >= 0;
+        var ropeAttached = Network != null && RopeLinkState.IsTied(Network.LocalPlayerId);
         return new RadialContext(ropeAttached, RemotePlayerManager.ShowNames);
     }
 

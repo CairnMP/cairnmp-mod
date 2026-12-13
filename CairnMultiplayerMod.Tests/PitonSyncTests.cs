@@ -104,150 +104,15 @@ public sealed class PitonSyncTests
     }
 
     [Fact]
-    public void AnUnclippedReplicaStaysWhenItLeavesThePlacedList()
+    public void APitonClimbotCollectsFarFromItsClimberIsReportedAsTaken()
     {
         var sync = WithLiveRemote(out var t);
-        sync.KeepUnclipped(new IntPtr(70));
-
-        // Standing on it, or far below it, must not be reported as a take.
-        var near = sync.Reconcile(Placed(), C, t + 0.1);
-        Assert.Empty(near.Recovered);
-        Assert.True(sync.TryGetRemotePointer(7, out var pointer));
-        Assert.Equal(new IntPtr(70), pointer);
-
-        var far = sync.Reconcile(Placed(), C + new Vector3(50, 0, 0), t + 0.2);
-        Assert.Empty(far.Recovered);
-        Assert.True(sync.TryGetRemotePointer(7, out pointer));
-        Assert.Equal(new IntPtr(70), pointer);
-
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Equal(new[] { new IntPtr(70) }, held);
-    }
-
-    [Fact]
-    public void TakingAnUnclippedReplicaStillTellsTheHost()
-    {
-        var sync = WithLiveRemote(out var t);
-        sync.KeepUnclipped(new IntPtr(70));
-        sync.MarkTaken(new IntPtr(70));
+        sync.ClimbotCollecting = true;
 
         var actions = sync.Reconcile(Placed(), C + new Vector3(50, 0, 0), t + 0.1);
 
         Assert.Equal(new[] { 7u }, actions.Recovered);
-        Assert.False(sync.TryGetRemotePointer(7, out _));
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Empty(held);
-    }
-
-    [Fact]
-    public void AnUnclippedPitonOfOursStaysWhenItLeavesThePlacedList()
-    {
-        var sync = Started(out var t);
-        var announced = sync.Reconcile(Placed((1, A)), null, t += Settled).Announce[0];
-        sync.KeepUnclipped(announced.Pointer);
-
-        var actions = sync.Reconcile(Placed(), null, t + 0.1);
-
-        Assert.Empty(actions.Removed);
-        Assert.Empty(actions.Strip);
-        Assert.True(sync.TryGetOwnPointer(announced.LocalId, out var pointer));
-        Assert.Equal(announced.Pointer, pointer);
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Equal(new[] { announced.Pointer }, held);
-    }
-
-    [Fact]
-    public void TakingAnUnclippedPitonOfOursWithdrawsItOnce()
-    {
-        var sync = Started(out var t);
-        var announced = sync.Reconcile(Placed((1, A)), null, t += Settled).Announce[0];
-        sync.KeepUnclipped(announced.Pointer);
-        Assert.Empty(sync.Reconcile(Placed(), null, t += 0.1).Removed);
-
-        sync.MarkTaken(announced.Pointer);
-        var actions = sync.Reconcile(Placed(), null, t + 0.1);
-
-        Assert.Equal(new[] { announced.LocalId }, actions.Removed);
-        Assert.Empty(actions.Strip);
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Empty(held);
-        Assert.True(sync.Reconcile(Placed(), null, t + 0.2).IsEmpty);
-    }
-
-    [Fact]
-    public void AnotherClimberTakingOurUnclippedPitonDeletesItOnce()
-    {
-        var sync = Started(out var t);
-        var announced = sync.Reconcile(Placed((1, A)), null, t += Settled).Announce[0];
-        sync.KeepUnclipped(announced.Pointer);
-        sync.Reconcile(Placed(), null, t += 0.1);
-
-        sync.TakenByOther(announced.LocalId);
-        var actions = sync.Reconcile(Placed(), null, t + 0.1);
-
-        Assert.Equal(new[] { announced.Pointer }, actions.Strip);
-        Assert.Empty(actions.Removed);
-        Assert.False(sync.TryGetOwnPointer(announced.LocalId, out _));
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Empty(held);
-        Assert.True(sync.Reconcile(Placed(), null, t + 0.2).IsEmpty);
-    }
-
-    [Fact]
-    public void AWithdrawnUnclippedReplicaIsDeletedOnce()
-    {
-        var sync = WithLiveRemote(out var t);
-        sync.KeepUnclipped(new IntPtr(70));
-        Assert.Empty(sync.Reconcile(Placed(), C + new Vector3(50, 0, 0), t += 0.1).Recovered);
-
-        sync.Forget(7);
-        var actions = sync.Reconcile(Placed(), C + new Vector3(50, 0, 0), t + 0.1);
-
-        Assert.Empty(actions.Recovered);
-        Assert.Equal(new[] { new IntPtr(70) }, actions.Strip);
-        Assert.False(sync.TryGetRemotePointer(7, out _));
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Empty(held);
-        Assert.True(sync.Reconcile(Placed(), null, t + 0.2).IsEmpty);
-    }
-
-    [Fact]
-    public void AnUnclippedPitonOfOursThatReturnsToTheListCanLeaveForGood()
-    {
-        var sync = Started(out var t);
-        var announced = sync.Reconcile(Placed((1, A)), null, t += Settled).Announce[0];
-        sync.KeepUnclipped(announced.Pointer);
-        Assert.Empty(sync.Reconcile(Placed(), null, t += 0.1).Removed);
-
-        Assert.True(sync.Reconcile(Placed((1, A)), null, t += 0.1).IsEmpty);
-        var actions = sync.Reconcile(Placed(), null, t + 0.1);
-
-        Assert.Equal(new[] { announced.LocalId }, actions.Removed);
-        var held = new List<IntPtr>();
-        sync.CopyUnclipped(held);
-        Assert.Empty(held);
-    }
-
-    [Fact]
-    public void AnUnclippedReplicaThatReturnsToTheListCanLeaveForGood()
-    {
-        var sync = WithLiveRemote(out var t);
-        sync.KeepUnclipped(new IntPtr(70));
-        // Near the piton. Without the keep this would be reported as a take.
-        Assert.Empty(sync.Reconcile(Placed(), C, t += 0.1).Recovered);
-
-        // Back on the list: the keep ends. A later disappearance far away is abandoned.
-        Assert.True(sync.Reconcile(Placed((70, C)), C + new Vector3(50, 0, 0), t += 0.1).IsEmpty);
-        var actions = sync.Reconcile(Placed(), C + new Vector3(50, 0, 0), t + 0.1);
-
-        Assert.Empty(actions.Recovered);
-        Assert.False(sync.TryGetRemotePointer(7, out _));
+        Assert.Equal(0, sync.RemoteCount);
     }
 
     [Fact]
@@ -262,7 +127,6 @@ public sealed class PitonSyncTests
         // Its owner withdraws it later: the stale pointer is never handed back.
         sync.Forget(7);
         actions = sync.Reconcile(Placed(), null, t + 0.1);
-        Assert.Empty(actions.Detach);
         Assert.Empty(actions.Strip);
         Assert.Empty(actions.Spawn);
     }
@@ -285,7 +149,6 @@ public sealed class PitonSyncTests
 
         var actions = sync.Reconcile(Placed((70, C)), null, t += 0.1);
         Assert.Equal(new[] { new IntPtr(70) }, actions.Strip);
-        Assert.Empty(actions.Detach);
 
         actions = sync.Reconcile(Placed(), null, t + 0.1);
         Assert.True(actions.IsEmpty);
@@ -382,7 +245,6 @@ public sealed class PitonSyncTests
         sync.TakenByOther(id);
         var actions = sync.Reconcile(Placed((1, A)), null, t += 0.1);
         Assert.Equal(new[] { new IntPtr(1) }, actions.Strip);
-        Assert.Empty(actions.Detach);
         Assert.Empty(actions.Removed);
 
         Assert.True(sync.Reconcile(Placed(), null, t + 0.1).IsEmpty);
@@ -416,9 +278,25 @@ public sealed class PitonSyncTests
 
         sync.ForgetReplicas();
 
-        Assert.True(sync.TryGetOwnPointer(own, out var pointer));
-        Assert.Equal(new IntPtr(1), pointer);
-        Assert.False(sync.TryGetRemotePointer(7, out _));
+        Assert.True(sync.TryGetId(new IntPtr(1), out var id, out var ownLocalId));
+        Assert.True(ownLocalId);
+        Assert.Equal(own, id);
+        Assert.False(sync.TryGetId(new IntPtr(70), out _, out _));
+    }
+
+    [Fact]
+    public void TwoLifelinesSharingIdsNeverAnnounceTheSameOne()
+    {
+        var ids = new LocalPitonIds();
+        var first = new PitonSync(ids);
+        var second = new PitonSync(ids);
+        first.OnLifeline(Lifeline, 0);
+        second.OnLifeline(ReloadedLifeline, 0);
+
+        var a = first.Reconcile(Placed((1, A)), null, Settled).Announce[0].LocalId;
+        var b = second.Reconcile(Placed((2, B)), null, Settled).Announce[0].LocalId;
+
+        Assert.NotEqual(a, b);
     }
 
     [Fact]

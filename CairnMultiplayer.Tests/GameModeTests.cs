@@ -38,20 +38,13 @@ public class GameModeTests
     }
 
     [Fact]
-    public void RopeTeamHoldsTwoClimbersAndOtherModesKeepTheirCeiling()
+    public void RopeTeamHoldsOneRopeOfClimbersAndOtherModesKeepTheirCeiling()
     {
-        Assert.Equal(2, MultiplayerModes.ClampLobbySize(MultiplayerMode.RopeTeam, 8));
+        Assert.Equal(RopeChainRules.MaxClimbers, MultiplayerModes.ClampLobbySize(MultiplayerMode.RopeTeam, 16));
+        Assert.Equal(3, MultiplayerModes.ClampLobbySize(MultiplayerMode.RopeTeam, 3));
         Assert.Equal(2, MultiplayerModes.ClampLobbySize(MultiplayerMode.RopeTeam, 1));
-        Assert.Equal(8, MultiplayerModes.ClampLobbySize(MultiplayerMode.Race, 8));
+        Assert.Equal(16, MultiplayerModes.ClampLobbySize(MultiplayerMode.Race, 16));
         Assert.Equal(4, MultiplayerModes.ClampLobbySize(MultiplayerMode.FreeSolo, 4, 8));
-    }
-
-    [Fact]
-    public void OnlyRopeTeamSetsTheLobbySizeItself()
-    {
-        Assert.True(MultiplayerModes.FixesLobbySize(MultiplayerMode.RopeTeam));
-        Assert.False(MultiplayerModes.FixesLobbySize(MultiplayerMode.FreeSolo));
-        Assert.False(MultiplayerModes.FixesLobbySize(MultiplayerMode.Race));
     }
 
     [Fact]

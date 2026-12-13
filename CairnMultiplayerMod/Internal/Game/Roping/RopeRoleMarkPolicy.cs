@@ -5,29 +5,27 @@ internal enum RopeRoleMarkKind
 {
     None = 0,
 
-    /// <summary>Three stacked stones. The climber who clipped in wears this.</summary>
+    /// <summary>Three stacked stones. The head of the rope wears this: the highest climber, who places.</summary>
     Cairn,
 
-    /// <summary>One flat stone. The other climber wears this.</summary>
+    /// <summary>One flat stone. The tail wears this: the lowest climber, who takes pitons back.</summary>
     Stone,
 }
 
 /// <summary>
-/// Who wears a mark. The pair is whoever the rope team still names as leader and
-/// follower: a tie, and the time after the leader leaves at a staff. A wall untie
-/// and camp forget those names, so both marks leave. Hiding player names hides
-/// the marks with them.
+/// Who wears a mark on this climber's rope. A climber in the middle wears none. Without a
+/// tie there is no head or tail, and hiding player names hides the marks with them.
 /// </summary>
 internal static class RopeRoleMarkPolicy
 {
-    internal static bool Visible(int leaderId, int followerId, bool namesShown)
-        => namesShown && leaderId > 0 && followerId > 0 && leaderId != followerId;
+    internal static bool Visible(int headId, int tailId, bool namesShown)
+        => namesShown && headId > 0 && tailId > 0 && headId != tailId;
 
-    internal static RopeRoleMarkKind For(int playerId, int leaderId, int followerId)
+    internal static RopeRoleMarkKind For(int playerId, int headId, int tailId)
     {
-        if (!Visible(leaderId, followerId, namesShown: true)) return RopeRoleMarkKind.None;
-        if (playerId == leaderId) return RopeRoleMarkKind.Cairn;
-        if (playerId == followerId) return RopeRoleMarkKind.Stone;
+        if (!Visible(headId, tailId, namesShown: true)) return RopeRoleMarkKind.None;
+        if (playerId == headId) return RopeRoleMarkKind.Cairn;
+        if (playerId == tailId) return RopeRoleMarkKind.Stone;
         return RopeRoleMarkKind.None;
     }
 }

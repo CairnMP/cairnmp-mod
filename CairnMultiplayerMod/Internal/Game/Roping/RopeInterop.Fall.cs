@@ -1,10 +1,10 @@
 using System;
+using System.Collections.Generic;
 using CairnMultiplayerMod.Internal.Diagnostics;
 using CairnMultiplayerMod.Internal.Game.Life;
 using CairnMultiplayerMod.Internal.Game.Players;
 using CairnMultiplayerMod.Internal.Networking;
 using Il2Cpp;
-using Il2CppInterop.Runtime;
 using Il2CppTheGameBakers.Cairn.Netplay;
 using UnityEngine;
 
@@ -23,15 +23,15 @@ internal static partial class RopeInterop
     private static bool _bracing;
     private static bool _statusSent;
 
-    /// <summary>The local follower is held still. Movement hooks read this.</summary>
+    /// <summary>The local climber is held still under a hanging neighbour. Movement hooks read this.</summary>
     internal static bool IsBracing => _bracing;
     private static PartnerPose _lastStatus;
     private static float _nextStatusAt;
-    private static int _watchedPartner = int.MinValue;
     private static int _dropAfterFrame;
     private static int _refilledFrame = -1;
+    private static readonly List<int> _fallNeighbours = new();
 
-    /// <summary>The local leader is spending grip because the follower hangs.</summary>
+    /// <summary>The local climber is spending grip because a neighbour below hangs.</summary>
     internal static bool GripDraining { get; private set; }
 
     /// <summary>Cairn's critical-grip clock is running while that spend is on.</summary>
@@ -51,40 +51,22 @@ internal static partial class RopeInterop
         if (payload == null || payload.Length < 1) return;
         var value = payload[0];
         if (value > (byte)PartnerPose.Down) return;
-        if (!TeamAnchorSession.IsLinked || TeamAnchorSession.LeaderLeft) return;
-        if (fromPlayerId != PartnerId()) return;
-        PartnerFallSession.Remember((PartnerPose)value);
+        if (!RopeLinkState.IsLinked(RopeTeamRoles.LocalPlayerId, fromPlayerId)) return;
+        PartnerFallSession.Remember(fromPlayerId, (PartnerPose)value);
     }
 
     /// <summary>
-    /// Called on the untie, before the chain decides whether a staff keeps it.
-    /// Each client also runs this when the untie packet arrives, and drops its own pawn.
+    /// Called while the tie with <paramref name="other"/> is still up, by the climber who
+    /// cut it and by the one on the other end when the untie arrives. Each drops its own pawn.
     /// </summary>
-    internal static PartnerUntie PrepareUntie(int from, int target, bool localIsLeader, bool localUntied)
+    internal static void PrepareUntie(int other, bool localUntied)
     {
-        if (!TeamAnchorSession.IsLinked || !UntieOfThisRope(from, target))
-            return new PartnerUntie(false, false, true);
+        var self = RopeTeamRoles.LocalPlayerId;
+        if (!RopeLinkState.IsLinked(self, other)) return;
 
         var local = ReadLocal();
-        if (TeamAnchorSession.StaffUntieKeepsFollower(TopAnchorSession.HasStick, from))
-        {
-            // The chain stays. A hanging follower is not dropped with the partnership.
-            // A leader who unclips while they themselves are hanging still falls.
-            PartnerFallSession.ForceRelease = false;
-            var dropLeader = localIsLeader && localUntied && local.Hanging;
-            if (dropLeader)
-            {
-                if (PartnerFallPenalty.IsSuspendedOnRope(CurrentModuleName()))
-                    DropHanging();
-                ArmDrop();
-            }
-
-            return new PartnerUntie(dropLeader, refillGrip: false, holdStaff: true);
-        }
-
         var result = PartnerFallPenalty.Untie(
-            localIsLeader, localUntied, local.Hanging, PartnerFallSession.Partner == PartnerPose.Hanging);
-        PartnerFallSession.ForceRelease = result.ForceRelease;
+            IsAbove(self, other), localUntied, local.Hanging, PartnerFallSession.PoseOf(other) == PartnerPose.Hanging);
         if (result.RefillGrip) RefillGrip();
         if (result.DropLocal)
         {
@@ -95,61 +77,56 @@ internal static partial class RopeInterop
                 DropHanging();
             ArmDrop();
         }
-
-        return result;
     }
 
+    /// <summary>
+    /// Each tie is one leader and one follower: the upper climber and the lower one. The
+    /// lower climber braces under a hanging neighbour; the upper one spends grip holding a
+    /// hanging neighbour below.
+    /// </summary>
     internal static void TickPartnerFall(NetworkManager network)
     {
         TryDrop();
 
-        var linked = TeamAnchorSession.IsLinked && !TeamAnchorSession.LeaderLeft;
-        if (!linked)
+        var self = RopeTeamRoles.LocalPlayerId;
+        RopeLinkState.CopyNeighbours(self, _fallNeighbours);
+        if (_fallNeighbours.Count == 0)
         {
-            GripDraining = false;
-            ClearCriticalGrip();
-            if (_watchedPartner != int.MinValue)
-            {
-                _watchedPartner = int.MinValue;
-                _statusSent = false;
-                PartnerFallSession.ForgetPartner();
-                ApplyBrace(false);
-            }
-
+            StopHoldingPartner();
             return;
-        }
-
-        var partnerId = PartnerId();
-        if (partnerId != _watchedPartner)
-        {
-            _watchedPartner = partnerId;
-            _statusSent = false;
-            PartnerFallSession.ForgetPartner();
         }
 
         var local = ReadLocal();
         Publish(network, local.Status);
-        var hold = PartnerFallPenalty.Tick(
-            linked: true,
-            leaderLeft: false,
-            TeamAnchorSession.IsLocalLeader,
-            local.Falling,
-            local.OffBelay,
-            local.Down,
-            PartnerFallSession.Partner,
-            PartnerFallSession.BraceLatched);
-        PartnerFallSession.BraceLatched = hold.Latched;
-        ApplyBrace(hold.Brace);
-        GripDraining = hold.Drain;
+        var brace = false;
+        var drain = false;
+        foreach (var neighbour in _fallNeighbours)
+        {
+            var localIsLeader = IsAbove(self, neighbour);
+            var hold = PartnerFallPenalty.Tick(
+                linked: true,
+                leaderLeft: false,
+                localIsLeader,
+                local.Falling,
+                local.OffBelay,
+                local.Down,
+                PartnerFallSession.PoseOf(neighbour),
+                !localIsLeader && PartnerFallSession.BraceLatched);
+            if (!localIsLeader) PartnerFallSession.BraceLatched = hold.Latched;
+            brace |= hold.Brace;
+            drain |= hold.Drain;
+        }
+
+        ApplyBrace(brace);
+        GripDraining = drain;
         ClearCriticalGrip();
-        if (!hold.Drain) return;
+        if (!drain) return;
         DrainGrip(Time.unscaledDeltaTime);
         ReadCriticalGrip();
     }
 
     internal static void ResetPartnerFall()
     {
-        _watchedPartner = int.MinValue;
         _statusSent = false;
         _dropAfterFrame = 0;
         GripDraining = false;
@@ -162,42 +139,61 @@ internal static partial class RopeInterop
     internal static bool LocalClimberIsHanging() => ReadLocal().Hanging;
 
     /// <summary>
-    /// The partner is gone. Let go of the brace and the grip drain. A drop that was
-    /// just armed still happens on a later frame, after the shared pitons leave the rope.
+    /// Every neighbour is gone. Let go of the brace and the grip drain. A drop that was
+    /// just armed still happens on a later frame, once the segment is down.
     /// </summary>
     internal static void StopHoldingPartner()
     {
         GripDraining = false;
         ClearCriticalGrip();
-        _watchedPartner = int.MinValue;
+        if (!_statusSent && !_bracing) return;
         _statusSent = false;
-        PartnerFallSession.ForgetPartner();
+        PartnerFallSession.ForgetNeighbours();
         ApplyBrace(false);
     }
 
     /// <summary>
-    /// The tie has already ended. Take the shared pitons off the rope and finish a
-    /// hang that was armed while the rope was still up. The ordinary play tick does
-    /// this only while the session is connected.
+    /// The tie has already ended. Finish a hang that was armed while the rope was still up,
+    /// then give Climbot its belay back. The ordinary play tick does this only while the
+    /// session is connected.
     /// </summary>
     internal static void FinishLeavingUntie()
     {
-        if (!PartnerFallSession.DropPending && !TeamAnchorSession.HasPendingRelease)
+        if (PartnerFallSession.DropPending)
+        {
+            TryDrop();
+            if (!RopeLinkState.IsTied(RopeTeamRoles.LocalPlayerId))
+                StopHoldingPartner();
             return;
-        var lifeline = TryGetLifeline();
-        if (lifeline != null)
-            ReleaseUnhookedPitons(lifeline);
-        TryDrop();
-        if (!TeamAnchorSession.IsLinked)
-            StopHoldingPartner();
+        }
+
+        ReturnBelayToClimbot();
     }
 
-    private static int PartnerId()
-        => TeamAnchorSession.IsLocalLeader ? TeamAnchorSession.FollowerId : TeamAnchorSession.LeaderId;
+    /// <summary>
+    /// Where this climber stands, read on the spot: the pawn state other machines get is a
+    /// tenth of a second old, and a drop has to count from its first frame.
+    /// </summary>
+    internal static ClimberFooting LocalFooting()
+    {
+        try
+        {
+            var mode = PawnManager.Instance?.CurrentMode;
+            if (mode == PawnControllerSwitcher.Mode.Walking) return ClimberFooting.Ground;
+            if (mode != PawnControllerSwitcher.Mode.Climbing) return ClimberFooting.Unsteady;
+            var local = ReadLocal();
+            return local.Hanging || local.Down ? ClimberFooting.Unsteady : ClimberFooting.Wall;
+        }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("rope.local-footing", exception);
+            return ClimberFooting.Unsteady;
+        }
+    }
 
-    private static bool UntieOfThisRope(int from, int target)
-        => (from == TeamAnchorSession.LeaderId && target == TeamAnchorSession.FollowerId)
-           || (from == TeamAnchorSession.FollowerId && target == TeamAnchorSession.LeaderId);
+    /// <summary>The upper climber of a tie, by harness height. Unknown heights count as not above.</summary>
+    private static bool IsAbove(int self, int other)
+        => TryGetClimberHeight(self, out var mine) && TryGetClimberHeight(other, out var theirs) && mine > theirs;
 
     private static void Publish(NetworkManager network, PartnerPose pose)
     {
@@ -222,7 +218,6 @@ internal static partial class RopeInterop
     private static void TryDrop()
     {
         if (!PartnerFallSession.DropPending || Time.frameCount <= _dropAfterFrame) return;
-        if (TeamAnchorSession.HasPendingRelease) return;
         PartnerFallSession.CompleteDrop();
         DropHanging();
     }
@@ -292,7 +287,7 @@ internal static partial class RopeInterop
                 limb.SetStaminaRatio(1f);
             }
 
-            ModLog.Info("[RopeTeam] The leader cut the rope and took a full grip back.");
+            ModLog.Info("[RopeTeam] The climber above cut the rope and took a full grip back.");
         }
         catch (Exception exception)
         {
@@ -403,13 +398,13 @@ internal static partial class RopeInterop
 
         try
         {
-            var module = ReadClimbModule();
             var moduleName = ModuleName(pawn);
+            var module = ClimbModulePolicy.Classify(moduleName);
             var offBelay = pawn.IsOffBelay
-                           || (module == TopAnchorModule.Other
+                           || (module == ClimbModuleKind.Other
                                && moduleName.Contains("OffBelay", StringComparison.Ordinal));
             var falling = pawn.IsFalling || pawn.IsSecureFalling
-                          || module is TopAnchorModule.Falling or TopAnchorModule.SecuredFalling
+                          || module is ClimbModuleKind.Falling or ClimbModuleKind.SecuredFalling
                           || PartnerFallPenalty.IsSuspendedOnRope(moduleName);
             var status = PartnerFallPenalty.Classify(
                 dead, falling, offBelay, moduleName, IsVoidHang(pawn.CurrentModule));

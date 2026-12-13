@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using CairnMultiplayer.Shared;
+using CairnMultiplayerMod.Internal.Diagnostics;
 using CairnMultiplayerMod.Internal.Networking.Authoritative;
 using Il2CppSteamworks;
 
@@ -22,11 +24,27 @@ internal sealed partial class NetworkManager
         pkt => OnPitonPlaced?.Invoke(pkt),
         pkt => OnPitonRemoved?.Invoke(pkt),
         clock: null,
-        onLocalPitonRecovered: localId => OnOwnPitonRecovered?.Invoke(localId));
+        onLocalPitonRecovered: localId => OnOwnPitonRecovered?.Invoke(localId),
+        ropeLinks: _ropeLinks,
+        climberPosition: TryGetLinkPosition,
+        onTakeRefused: LogTakeRefused);
+
+    /// <summary>A peer can repeat refused take-ups at will, so the log keeps one line per interval.</summary>
+    private const long TakeRefusalLogIntervalMs = 2000;
+    private long _nextTakeRefusalLogAt;
+
+    private void LogTakeRefused(int playerId, uint pitonId, string reason)
+    {
+        var now = Environment.TickCount64;
+        if (now < _nextTakeRefusalLogAt) return;
+        _nextTakeRefusalLogAt = now + TakeRefusalLogIntervalMs;
+        ModLog.Info($"[Piton] Refused player {playerId}'s take of piton #{pitonId}: {reason}.");
+    }
 
     /// <summary>
-    /// A new tie. The partner hears the committed book again, and this host learns which of
-    /// those pitons to create on its own wall. Not the host, or no partner: nothing to send.
+    /// A new tie. The climber on the other end hears the committed book again, and this host
+    /// learns which of those pitons to create in its own world. Not the host, or no climber:
+    /// nothing to send.
     /// </summary>
     internal bool ReplayPitonsForLink(int partnerId, List<ServerPitonPlaced> intoLocal)
     {

@@ -11,8 +11,9 @@ namespace CairnMultiplayerMod.Internal.Game.Players;
 
 /// <summary>
 /// Off unless Debug.PracticeClimber is true in MelonPreferences.
-/// F9 spawns or removes the practice climber. H trades places with him.
-/// The body you leave stays there, and you climb from his spot with the normal controls.
+/// F9 spawns or removes the practice climber. H trades places with him, and on a tied rope
+/// the segment changes owner with the bodies. The body you leave stays there, and you climb
+/// from his spot with the normal controls.
 /// </summary>
 internal static class PracticePartnerController
 {
@@ -133,45 +134,38 @@ internal static class PracticePartnerController
         var you = new PracticeSpot(position.x, position.y, position.z, yaw, climbing);
         var them = new PracticeSpot(remote.X, remote.Y, remote.Z, remote.YawDeg, _partnerClimbing);
         var tied = RopeLinkState.IsLinked(network.LocalPlayerId, PracticePartner.PlayerId);
-        var exchange = PracticeSwap.Exchange(you, them, tied, TeamAnchorSession.IsLocalLeader);
+        var exchange = PracticeSwap.Exchange(you, them, tied, OwnsPracticeSegment(network));
         // His wall keeps the holds he had. This body keeps the holds you have now.
         var entering = _parkedClimb;
         var leaving = CaptureClimb();
-        // The move puts this body on his spot before he takes yours. Measuring then
-        // runs out along the pitons and back, and Cairn is told the rope is spent.
-        RopeLengthPatch.HoldLengthAnswers();
-        try
+        if (!TryPlaceLocal(exchange.You, climbing, entering, leaving))
         {
-            if (!TryPlaceLocal(exchange.You, climbing, entering, leaving))
-            {
-                _refuseUntil = Time.unscaledTime + RefuseSeconds;
-                ModLog.Info("[Practice] Could not switch places.");
-                return;
-            }
-
-            _parkedClimb = leaving;
-
-            if (!network.TryMovePracticePartner(
-                    exchange.Frozen.X, exchange.Frozen.Y, exchange.Frozen.Z, exchange.Frozen.Yaw, state.CurrentScene))
-            {
-                ModLog.Info("[Practice] Switched, but his body did not take the old spot.");
-            }
-
-            network.TryHoldPracticeShape(captured ? frame : default);
-            _partnerClimbing = exchange.Frozen.Climbing;
-            if (tied && !TeamAnchorSession.ExchangePracticeRoles(PracticePartner.PlayerId))
-                ModLog.Info("[Practice] The spots switched, but the rope job did not.");
-            _swapped = !_swapped;
-            _refuseUntil = 0f;
-            ModLog.Info(_swapped
-                ? "[Practice] In his body. H switches back."
-                : "[Practice] Back in your body. He stays where you left him.");
+            _refuseUntil = Time.unscaledTime + RefuseSeconds;
+            ModLog.Info("[Practice] Could not switch places.");
+            return;
         }
-        finally
+
+        _parkedClimb = leaving;
+
+        if (!network.TryMovePracticePartner(
+                exchange.Frozen.X, exchange.Frozen.Y, exchange.Frozen.Z, exchange.Frozen.Yaw, state.CurrentScene))
         {
-            RopeLengthPatch.ReleaseLengthAnswers();
+            ModLog.Info("[Practice] Switched, but his body did not take the old spot.");
         }
+
+        network.TryHoldPracticeShape(captured ? frame : default);
+        _partnerClimbing = exchange.Frozen.Climbing;
+        if (tied && !network.TryTurnPracticeTie())
+            ModLog.Info("[Practice] The spots switched, but the rope did not change owner.");
+        _swapped = !_swapped;
+        _refuseUntil = 0f;
+        ModLog.Info(_swapped
+            ? "[Practice] In his body. H switches back."
+            : "[Practice] Back in your body. He stays where you left him.");
     }
+
+    private static bool OwnsPracticeSegment(NetworkManager network)
+        => RopeLinkState.NextOf(network.LocalPlayerId) == PracticePartner.PlayerId;
 
     private static void ReadBody(out bool falling, out bool dead, out bool walkingOrClimbing, out bool climbing)
     {
@@ -205,12 +199,7 @@ internal static class PracticePartnerController
         }
     }
 
-    /// <summary>
-    /// Cairn's own move. Forcing a walk while the grip is on the wall leaves the body
-    /// there, and the walk then falls. A standing spot uses the climb exit and seats
-    /// the walking capsule. A wall spot with nothing under it hovers. The transform
-    /// is not written: that leaves the hands on the old rock.
-    /// </summary>
+    /// <summary>The holds this body grips now, so a later switch can put them back.</summary>
     private static ClimbingV2PawnController.ClimbingModeSetup CaptureClimb()
     {
         try
@@ -232,56 +221,18 @@ internal static class PracticePartnerController
         ClimbingV2PawnController.ClimbingModeSetup restore,
         ClimbingV2PawnController.ClimbingModeSetup leaving)
     {
-        try
+        if (PracticeSwap.UsesStoredClimb(spot.Climbing, restore != null))
         {
             var pawns = PawnManager.Instance;
             var switcher = pawns?.PawnControllerSwitcher;
-            if (switcher == null) return false;
-            if (PracticeSwap.UsesStoredClimb(spot.Climbing, restore != null))
-                return TryRestoreClimb(pawns, switcher, spot, restore, leaving);
-
-            var position = new Vector3(spot.X, spot.Y, spot.Z);
-            var rotation = Quaternion.Euler(0f, spot.Yaw, 0f);
-            var place = PracticeSwap.ChoosePlace(
-                spot.Climbing, currentlyClimbing, SpotNeedsHover(switcher, position));
-            var mode = place.Arrival switch
-            {
-                PracticeSwap.Arrival.Walk => PawnControllerSwitcher.Mode.Walking,
-                PracticeSwap.Arrival.Climb => PawnControllerSwitcher.Mode.Climbing,
-                _ => PawnControllerSwitcher.Mode.Hovering,
-            };
-            var context = place.LeaveClimb
-                ? PawnControllerSwitcher.Context.TransitionFromClimb
-                : PawnControllerSwitcher.Context.TransitionFromPawnControllerSwitcher;
-            var walker = pawns.WalkingPawnController;
-            // The climb exit reads this. It is what puts the capsule on the ground.
-            if (place.SeatWalkingBody && walker != null)
-                walker.SetSecureTeleportInfo(position, rotation * Vector3.forward);
-
-            switcher.TransitionToMode(
-                mode,
-                new Il2CppSystem.Nullable<Vector3>(position),
-                new Il2CppSystem.Nullable<Quaternion>(rotation),
-                true,
-                context,
-                true);
-
-            if (place.SeatWalkingBody && walker != null
-                && switcher.CurrentMode == PawnControllerSwitcher.Mode.Walking)
-            {
-                walker.SetSecureTeleportInfo(position, rotation * Vector3.forward);
-                walker.TryTeleportAndMoveCapsuleFromSecurePosition();
-            }
-
-            if (switcher.CurrentMode == mode) return true;
-            ModLog.Info("[Practice] Could not switch places. The move ended in " + switcher.CurrentMode + ".");
-            return false;
+            return switcher != null && TryRestoreClimb(pawns, switcher, spot, restore, leaving);
         }
-        catch (Exception exception)
-        {
-            ModLog.Warning("[Practice] Could not switch places: " + exception.Message);
-            return false;
-        }
+
+        var arrived = LocalPlacementInterop.TryMove(
+            new Vector3(spot.X, spot.Y, spot.Z), spot.Yaw, spot.Climbing, currentlyClimbing, out var failure);
+        if (arrived != null) return true;
+        ModLog.Info("[Practice] Could not switch places: " + failure);
+        return false;
     }
 
     /// <summary>
@@ -340,20 +291,6 @@ internal static class PracticePartnerController
         return false;
     }
 
-    /// <summary>True when that point has nothing to stand or grip on. A failed check hovers.</summary>
-    private static bool SpotNeedsHover(PawnControllerSwitcher switcher, Vector3 position)
-    {
-        try
-        {
-            return switcher.ShouldHoverAtPos(position);
-        }
-        catch (Exception exception)
-        {
-            ModLog.SuppressedException("practice.hover-check", exception);
-            return true;
-        }
-    }
-
     private static void MaintainPose(NetworkManager network, RuntimeState state)
     {
         if (!network.RemotePlayers.TryGetValue(PracticePartner.PlayerId, out var remote) || remote == null)
@@ -368,7 +305,7 @@ internal static class PracticePartnerController
         var text = PracticeSwap.StatusText(
             _swapped,
             RopeLinkState.IsLinked(network.LocalPlayerId, PracticePartner.PlayerId),
-            TeamAnchorSession.IsLocalLeader);
+            OwnsPracticeSegment(network));
         if (text != null)
         {
             _hud?.ShowMessage(SwapMessageId, text, 0.35f);

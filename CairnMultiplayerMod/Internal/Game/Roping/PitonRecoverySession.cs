@@ -1,28 +1,36 @@
 using System;
+using CairnMultiplayer.Shared;
 using CairnMultiplayerMod.Internal.Game;
 
 namespace CairnMultiplayerMod.Internal.Game.Roping;
 
-/// <summary>Rope Team sessions offer nearby piton pickup and stop Climbot collecting them.</summary>
+/// <summary>
+/// Rope Team sessions offer nearby piton pickup, and stop Climbot collecting while its
+/// climber is tied.
+/// </summary>
 internal static class PitonRecoverySession
 {
     internal const string MessageId = "rope.piton-recover";
     internal const string TakeKeyName = "P";
     internal const string TakeCue = "Tap";
     internal const string TakeText = "Take piton";
-    internal const string PartnerTakeText = "Partner takes piton";
+    internal const string PassText = "Pass piton";
     internal const string BagFullText = "Backpack is full";
     internal const string TakeId = "piton";
     private const string TakeGamepad = "<Gamepad>/dpad/up";
 
-    private static Func<bool> _suppressesClimbot;
+    private static Func<bool> _teamPitonRules;
     private static HudAdapter _hud;
 
-    internal static bool SuppressesClimbot => _suppressesClimbot?.Invoke() == true;
+    /// <summary>The session's piton rules are on: pickup by hand is offered.</summary>
+    internal static bool TeamPitonRules => _teamPitonRules?.Invoke() == true;
 
-    internal static void Bind(Func<bool> suppressesClimbot, HudAdapter hud)
+    internal static bool SuppressesClimbot => PitonReturn.ClimbotStandsDown(TeamPitonRules,
+        RopeChainRules.IsTied(RopeTeamRoles.LocalPlayerId, RopeLinkState.Links));
+
+    internal static void Bind(Func<bool> teamPitonRules, HudAdapter hud)
     {
-        _suppressesClimbot = suppressesClimbot ?? throw new ArgumentNullException(nameof(suppressesClimbot));
+        _teamPitonRules = teamPitonRules ?? throw new ArgumentNullException(nameof(teamPitonRules));
         _hud = hud ?? throw new ArgumentNullException(nameof(hud));
     }
 

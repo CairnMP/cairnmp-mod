@@ -8,8 +8,8 @@ namespace CairnMultiplayerMod.Internal.Game.Roping;
 
 /// <summary>
 /// In a Rope Team session, Climbot no longer walks the route to collect pitons, and it does
-/// not hand its stash to the leader at the ledge. Recall still brings the bot back. A player's
-/// take is the one call that may pocket a piton. Repairing pitons in the bivouac is
+/// not hand its stash over at the ledge. Recall still brings the bot back. Climbers take
+/// pitons by hand. Repairing pitons in the bivouac is
 /// <see cref="RobotPawnController.Repair"/> and the repair submenu; neither is patched, and
 /// neither is <see cref="RobotPawnController.OnEnterBivouac"/>.
 /// </summary>
@@ -110,16 +110,16 @@ internal static class ClimbotPitonRecoveryPatch
         if (!_refillNoted)
         {
             _refillNoted = true;
-            ModLog.Info("[RopeTeam] Pitons stay where they are until the next rope-up.");
+            ModLog.Info("[RopeTeam] Climbot does not refill pitons during a Rope Team session.");
         }
 
         return false;
     }
 
-    /// <summary>The sweep pockets through this one step. A player's take is the exception.</summary>
+    /// <summary>The sweep pockets through this one step.</summary>
     private static bool AllowPocket(ref bool __result)
     {
-        if (PitonReturn.AllowsPocket(PitonRecoverySession.SuppressesClimbot, PitonReturn.TakeInProgress))
+        if (PitonReturn.AllowsPocket(PitonRecoverySession.SuppressesClimbot))
             return true;
         __result = false;
         return false;

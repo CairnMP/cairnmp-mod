@@ -136,6 +136,7 @@ internal static class RemotePlayerManager
         {
             if (_ghosts.TryGetValue(id, out var entry))
             {
+                RopeInterop.LetGoOfGhost(id);
                 PurgeGhostCosmeticCaches(entry);
                 if (entry.Root != null) Object.Destroy(entry.Root);
                 _ghosts.Remove(id);
@@ -318,6 +319,24 @@ internal static class RemotePlayerManager
         }
     }
 
+    /// <summary>The ghost's netplay harness, which carries that climber's own lifeline and rope.</summary>
+    internal static bool TryGetGhostRopeHarness(int playerId, out NetplayRemoteHarness harness)
+    {
+        harness = null;
+        if (!_ghosts.TryGetValue(playerId, out var entry)) return false;
+        if (!entry.IsRealModel || entry.NrpComponent == null) return false;
+        try
+        {
+            harness = entry.NrpComponent.harness;
+            return harness != null;
+        }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("remote-player.resolve-rope-harness", exception);
+            return false;
+        }
+    }
+
     private static bool ShouldApplyPose(RemotePlayer rp, PlayerState localState)
     {
         if (localState != PlayerState.InGame) return false;
@@ -399,7 +418,7 @@ internal static class RemotePlayerManager
                         var climbot = entry.NrpComponent.Climbot;
                         if (climbot != null && !PracticePartner.Is(rp.Id))
                         {
-                            if (TeamAnchorSession.RulesArmed)
+                            if (RopeLinkState.IsTied(rp.Id))
                                 ClimbotRopePatch.HideRemote(climbot);
                             else
                                 ClimbotRopePatch.ShowRemote(climbot);
@@ -613,6 +632,8 @@ internal static class RemotePlayerManager
 
     public static void ClearAll()
     {
+        // The rope and pitons on a ghost must come down while it still exists.
+        RopeInterop.LetGoOfGhosts();
         SuspendPhysics();
         foreach (var kv in _ghosts)
             if (kv.Value?.Root != null) Object.Destroy(kv.Value.Root);
@@ -678,6 +699,7 @@ internal static class RemotePlayerManager
     {
         if (_ghosts.TryGetValue(id, out var entry))
         {
+            RopeInterop.LetGoOfGhost(id);
             PurgeGhostCosmeticCaches(entry);
             if (entry.Root != null) Object.Destroy(entry.Root);
             _ghosts.Remove(id);

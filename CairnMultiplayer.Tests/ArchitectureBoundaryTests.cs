@@ -208,90 +208,66 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
-    public void CooperativeRopeStaysATetherAndLeavesProtectionToRealPitons()
+    public void RopeTeamUsesCairnsSharedRopeBuildingBlocks()
     {
-        var interop = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.Belay.cs"));
-        var patch = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeTeamFallPatch.cs"));
+        var shared = ReadGameSource("Roping", "RopeInterop.SharedRope.cs");
+        var lifelinePatch = ReadGameSource("Roping", "SharedRopeLifelinePatch.cs");
+        var pitons = ReadGameSource("Roping", "RopeInterop.Pitons.cs");
+        var couple = ReadGameSource("Roping", "RopeCoupleController.cs");
+        var fall = ReadGameSource("Roping", "RopeInterop.Fall.cs");
+        var fallPolicy = ReadGameSource("Roping", "PartnerFallPenalty.cs");
+        var dropPatch = ReadGameSource("Roping", "RopeTeamFallPatch.cs");
+        var registry = ReadGameSource("GamePatchRegistry.cs");
 
-        var pitons = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.Pitons.cs"));
-        var couple = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeCoupleController.cs"));
-        var chain = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "TeamAnchorChain.cs"));
-        var session = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "TeamAnchorSession.cs"));
+        // A segment is a real Cairn rope: the owner's multiplayer rope, or the ghost's own,
+        // tied End to the owner's harness and Begin to the next climber's, kept taut by
+        // Cairn's own length call. Nothing pushes a pawn or draws a rope of its own.
+        Assert.Contains("netplayExtraRope", shared, StringComparison.Ordinal);
+        Assert.Contains("RopeSide.End", shared, StringComparison.Ordinal);
+        Assert.Contains("RopeSide.Begin", shared, StringComparison.Ordinal);
+        Assert.Contains("RequestSetLength(0f, false, false)", MethodBody(shared, "private static void MaintainSegments("), StringComparison.Ordinal);
+        Assert.Contains("FollowGhostSkeleton(", MethodBody(shared, "private static void MaintainSegments("), StringComparison.Ordinal);
+        Assert.Contains("associatedRobotPawn", shared, StringComparison.Ordinal);
+        Assert.Matches(@"\.securingRope\s*=(?!=)", MethodBody(shared, "private static void AttachSegment("));
+        Assert.Matches(@"\.securingRope\s*=(?!=)", MethodBody(shared, "private static void DetachSegment("));
 
-        // Cairn counts quickdraws on the Lifeline's securing rope as protection. Handing it
-        // the cooperative rope, or answering IsSecured for it, showed "0 m" in red and left
-        // secured falls looking for a piton that does not exist. An empty chain calls Cairn's
-        // own unsecured fall. Nothing here pushes the pawn.
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", interop);
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", pitons);
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", chain);
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", session);
-        Assert.DoesNotContain("typeof(Lifeline)", patch, StringComparison.Ordinal);
-        Assert.Contains("TryGetInitialLength", interop, StringComparison.Ordinal);
-        Assert.Contains("renderer.parts = _rope.ropeParts", interop, StringComparison.Ordinal);
-        Assert.Contains("nameof(LogicalRopeRenderer.LateUpdate)", patch, StringComparison.Ordinal);
-        AssertPartnerRopeLengthIsAppliedFromFixedUpdate(interop);
-        Assert.Contains("SetHarnessVisual", interop, StringComparison.Ordinal);
-        Assert.Contains("RestoreHarnessVisual", interop, StringComparison.Ordinal);
-        Assert.Contains("MC_Outift_NoHarness", interop, StringComparison.Ordinal);
-        Assert.Contains(
-            "TeamAnchorSession.CopyPath",
-            MethodBody(interop, "internal void DrawHarnessLine()"),
-            StringComparison.Ordinal);
-        // A piton is the catch. The harness rope stops pulling and the tie stays.
-        Assert.Contains("HarnessRopeDuty.ForChain", interop, StringComparison.Ordinal);
-        var park = MethodBody(interop, "internal void ParkHarnessPull()");
-        Assert.Contains("ReleaseHarnessPins()", park, StringComparison.Ordinal);
-        Assert.DoesNotContain("ReleaseAllAnchors()", park, StringComparison.Ordinal);
-        var pins = MethodBody(interop, "private void ReleaseHarnessPins()");
-        Assert.Contains("DetachAll()", pins, StringComparison.Ordinal);
-        Assert.Contains("_rope.enabled = false", pins, StringComparison.Ordinal);
-        Assert.DoesNotContain("ReleaseAllAnchors()", pins, StringComparison.Ordinal);
-        Assert.Contains("FollowHarnesses(", MethodBody(interop, "private bool MaintainParkedLine()"), StringComparison.Ordinal);
-        Assert.Contains("StartUnsecuredFall", pitons, StringComparison.Ordinal);
-        var followerRope = MethodBody(pitons, "private static void ApplyFollowerAnchorRope(");
-        Assert.Contains("OwnsLocalChainIds", followerRope, StringComparison.Ordinal);
-        Assert.DoesNotContain("own: false", followerRope, StringComparison.Ordinal);
-        Assert.Contains("TryDetachPitonViaLifeline(", followerRope, StringComparison.Ordinal);
-        Assert.Contains("KeepUnclipped(", followerRope, StringComparison.Ordinal);
-        Assert.Contains("The next piton did not clip on.", followerRope, StringComparison.Ordinal);
-        Assert.Contains("KeepUnclipped(", MethodBody(pitons, "private static void ReleaseUnhookedPitons("), StringComparison.Ordinal);
-        Assert.Contains("RememberUnclippedPitons()", MethodBody(pitons, "internal static void SyncPitons("), StringComparison.Ordinal);
-        Assert.Contains("includedQuickdraw", MethodBody(pitons, "private static void TryTakePiton("), StringComparison.Ordinal);
-        Assert.Contains("CopyUnclipped(", MethodBody(pitons, "private static void TickPitonRecovery("), StringComparison.Ordinal);
-        var spawn = MethodBody(pitons, "private static void SpawnRemotePiton(");
-        Assert.Contains("EnsureRemotePitonSaveFlags(", spawn, StringComparison.Ordinal);
-        Assert.Contains("TryAttachTeamPiton(", spawn, StringComparison.Ordinal);
-        Assert.Contains("IsLocalFollower", spawn, StringComparison.Ordinal);
+        // The climber at the far end is secured by the owner's lifeline through Cairn's own
+        // virtual getter, as in Cairn's mode. Only the local harness is answered.
+        Assert.Contains("AccessTools.PropertyGetter(typeof(Harness), nameof(Harness.Lifeline))", lifelinePatch, StringComparison.Ordinal);
+        Assert.Contains("postfix:", lifelinePatch, StringComparison.Ordinal);
+        Assert.Contains("__instance.Pointer != _harness", MethodBody(lifelinePatch, "private static void AnswerWithOwnerLifeline("), StringComparison.Ordinal);
+        Assert.Contains("SharedRopeLifelinePatch.Install", registry, StringComparison.Ordinal);
+        Assert.Contains("SharedRopeLifelinePatch.Uninstall", registry, StringComparison.Ordinal);
+
+        // A piton is clipped on, and taken off, the securing rope of the lifeline it is on.
+        Assert.Contains("RequestAddQuickdraw(", MethodBody(pitons, "private static void ClipOnSecuringRope("), StringComparison.Ordinal);
+        var removal = MethodBody(pitons, "private static bool TryRemoveFromLifeline(");
+        Assert.Contains("ExternalRemoveQuickdraw(", removal, StringComparison.Ordinal);
+        Assert.Contains("lifeline.RemovePiton(", removal, StringComparison.Ordinal);
+        Assert.DoesNotContain("DetachPiton(", pitons, StringComparison.Ordinal);
         var saveFlags = MethodBody(pitons, "private static void EnsureRemotePitonSaveFlags(");
         Assert.Contains("canBePickedUp = true", saveFlags, StringComparison.Ordinal);
         Assert.Contains("isPartOfPrefab = false", saveFlags, StringComparison.Ordinal);
-        Assert.DoesNotContain("TryAttachTeamPiton(", saveFlags, StringComparison.Ordinal);
         Assert.DoesNotContain("UpdatePlacedPitonClimbingSetting", saveFlags, StringComparison.Ordinal);
+        Assert.Contains("EnsureRemotePitonSaveFlags(", MethodBody(pitons, "private static bool TrySpawnPiton("), StringComparison.Ordinal);
 
-        var fall = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.Fall.cs"));
-        var fallPolicy = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "PartnerFallPenalty.cs"));
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", fall);
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", fallPolicy);
-        Assert.DoesNotContain("AddForce", fall, StringComparison.Ordinal);
-        Assert.DoesNotContain(".velocity", fall, StringComparison.Ordinal);
-        Assert.DoesNotContain("FallUnsecuredWithPartner", fall, StringComparison.Ordinal);
+        // Only the segment code hands Cairn a securing rope.
+        foreach (var source in new[] { pitons, couple, fall, fallPolicy, lifelinePatch })
+            Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", source);
+
+        var rope = shared + lifelinePatch + pitons + couple + fall + dropPatch;
+        Assert.DoesNotContain(".AddForce(", rope, StringComparison.Ordinal);
+        Assert.DoesNotContain(".velocity", rope, StringComparison.Ordinal);
+        Assert.DoesNotContain("LineRenderer>(", rope, StringComparison.Ordinal);
+        Assert.DoesNotContain("typeof(LogicalRope)", dropPatch, StringComparison.Ordinal);
+
         Assert.Contains("ToFallingModuleUnsecure", fall, StringComparison.Ordinal);
         Assert.Contains("SetStaminaRatio(1f)", fall, StringComparison.Ordinal);
+        Assert.DoesNotContain("FallUnsecuredWithPartner", fall, StringComparison.Ordinal);
         Assert.DoesNotContain("lockClimberTimer", fall, StringComparison.Ordinal);
         Assert.DoesNotContain("IsLocomotionBlocked", fall, StringComparison.Ordinal);
-        var bracePatch = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "BracePatch.cs"));
-        var registry = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "GamePatchRegistry.cs"));
+        Assert.Contains("StartUnsecuredFall", pitons, StringComparison.Ordinal);
+        var bracePatch = ReadGameSource("Roping", "BracePatch.cs");
         Assert.Contains("MoveCapsule", bracePatch, StringComparison.Ordinal);
         Assert.Contains("walkInputSqrDeadZone", bracePatch, StringComparison.Ordinal);
         Assert.Contains("StartReachingWithLimb", bracePatch, StringComparison.Ordinal);
@@ -312,201 +288,99 @@ public sealed class ArchitectureBoundaryTests
         var unanchored = MethodBody(couple, "private void TickUnanchoredFall(");
         Assert.Contains("PawnStateType.Falling", unanchored, StringComparison.Ordinal);
         Assert.Contains("FallUnsecuredWithPartner", unanchored, StringComparison.Ordinal);
+        Assert.Contains("SegmentHasPitons", unanchored, StringComparison.Ordinal);
         Assert.DoesNotContain("OffBelay", unanchored, StringComparison.Ordinal);
 
-        var lengthPatch = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeLengthPatch.cs"));
-        var lengthPolicy = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeLengthPolicy.cs"));
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", lengthPatch);
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", lengthPolicy);
+        // A climber on the ground goes down through Cairn's own fall from standing.
+        Assert.Contains("UnanchoredFallPolicy.React(", unanchored, StringComparison.Ordinal);
+        Assert.Contains("PullOffFeet()", unanchored, StringComparison.Ordinal);
+        Assert.Contains(".TriggerFall(", MethodBody(pitons, "internal static void PullOffFeet("), StringComparison.Ordinal);
 
-        var lengthReadout = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeLengthReadout.cs"));
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", lengthReadout);
-
-        var staff = File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.TopAnchor.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "TopAnchorPolicy.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "TopAnchorSession.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "TopAnchorPlant.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "TopAnchorMessage.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "CutsceneStaffPolicy.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "CutsceneStaffSession.cs"))
-            + File.ReadAllText(Path.Combine(
-                ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.Cutscene.cs"));
-        Assert.DoesNotMatch(@"\.securingRope\s*=(?!=)", staff);
-        Assert.DoesNotContain("add_onCutscenePlay", staff, StringComparison.Ordinal);
-        Assert.DoesNotContain("add_OnAboutToPlayCutscene", staff, StringComparison.Ordinal);
-        Assert.DoesNotContain("Harmony.Patch", staff, StringComparison.Ordinal);
-        Assert.Contains("CurrentCutscene", staff, StringComparison.Ordinal);
-
-        var heldPath = MethodBody(lengthPatch, "private static bool TryBuildHeldPath(");
-        Assert.Contains("AppendChain", heldPath, StringComparison.Ordinal);
-        Assert.DoesNotContain("partner", heldPath, StringComparison.Ordinal);
-
-        var topAnchor = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.TopAnchor.cs"));
-        var tick = MethodBody(topAnchor, "private static void TickTopAnchor(");
-        Assert.Contains("if (TeamAnchorSession.LeaderLeft)", tick, StringComparison.Ordinal);
-        Assert.DoesNotContain("LeaderLeft && TeamAnchorSession.IsLocalFollower", tick, StringComparison.Ordinal);
-        var heldDraw = MethodBody(topAnchor, "private static void DrawHeldLine(");
-        Assert.Contains("TryGetHeldFollowerPosition", heldDraw, StringComparison.Ordinal);
-        Assert.DoesNotContain("TryGetClimberPosition", heldDraw, StringComparison.Ordinal);
-
-        var rope = interop + pitons + couple + chain + session + lengthPatch + lengthPolicy + lengthReadout + staff;
-        Assert.DoesNotContain(".AddForce(", rope, StringComparison.Ordinal);
-        Assert.DoesNotContain(".velocity", rope, StringComparison.Ordinal);
+        // The ghosts' ropes and pitons come down before any ghost is destroyed.
+        var ghosts = ReadGameSource("Players", "RemotePlayerManager.cs");
+        Assert.Contains("RopeInterop.LetGoOfGhosts()", MethodBody(ghosts, "public static void ClearAll()"), StringComparison.Ordinal);
+        Assert.Contains("RopeInterop.LetGoOfGhost(id)", MethodBody(ghosts, "public static void OnPlayerLeft(int id)"), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void TeamRopeStopsAtTheCoilThroughCairnsOwnCheck()
+    public void TeamRopeLengthIsCairnsOwn()
     {
-        var patch = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeLengthPatch.cs"));
-        var registry = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "GamePatchRegistry.cs"));
-        var draw = MethodBody(File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.Belay.cs")),
-            "internal void DrawHarnessLine()");
+        var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");
+        var shared = ReadGameSource("Roping", "RopeInterop.SharedRope.cs");
+        var registry = ReadGameSource("GamePatchRegistry.cs");
 
-        Assert.Contains("nameof(Harness.LifelineCanGoToward)", patch, StringComparison.Ordinal);
-        Assert.Contains("nameof(Harness.GetRemainingSecuringRopeDistanceOnLifeline)", patch, StringComparison.Ordinal);
-        Assert.Contains("postfix:", patch, StringComparison.Ordinal);
-        var canGo = MethodBody(patch, "private static void ApplyCoil(");
-        Assert.Contains("RopeLengthPolicy.StepAllowed", canGo, StringComparison.Ordinal);
-        Assert.Contains("_holdAnswers", canGo, StringComparison.Ordinal);
-        Assert.Contains("__result = true", canGo, StringComparison.Ordinal);
-        var remaining = MethodBody(patch, "private static void CapRemaining(");
-        Assert.Contains("RopeLengthPolicy.ReportedRemaining", remaining, StringComparison.Ordinal);
-        Assert.Contains("_holdAnswers", remaining, StringComparison.Ordinal);
-        var swap = MethodBody(File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Players", "PracticePartnerController.cs")),
-            "private static void SwitchPlaces(");
-        Assert.Contains("RopeLengthPatch.HoldLengthAnswers()", swap, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthPatch.ReleaseLengthAnswers()", swap, StringComparison.Ordinal);
-        var capture = MethodBody(File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Players", "PracticePartnerController.cs")),
-            "private static ClimbingV2PawnController.ClimbingModeSetup CaptureClimb()");
-        Assert.Contains("GenerateCurrentClimbModeSetup", capture, StringComparison.Ordinal);
-        var restore = MethodBody(File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Players", "PracticePartnerController.cs")),
-            "private static bool TryRestoreClimb(");
-        Assert.Contains("ApplyClimbModeSetup", restore, StringComparison.Ordinal);
-        Assert.DoesNotContain("left >= __result", remaining, StringComparison.Ordinal);
-        Assert.Contains("PawnStateType.Falling", patch, StringComparison.Ordinal);
-        Assert.Contains("PawnStateType.Dead", patch, StringComparison.Ordinal);
-        Assert.DoesNotContain("ClampDist", patch, StringComparison.Ordinal);
-        Assert.DoesNotContain("HardValidateTargetBodyPosition", patch, StringComparison.Ordinal);
-        Assert.DoesNotContain("OnRopeForbidGoingToward", patch, StringComparison.Ordinal);
-        Assert.Contains("UpdateRopeMoveLimit", patch, StringComparison.Ordinal);
-        Assert.Contains("nameof(Harness.IsSecured)", patch, StringComparison.Ordinal);
-        Assert.Contains("nameof(Harness.GetRopeDirectionOnHarness)", patch, StringComparison.Ordinal);
-        Assert.Contains("finalizer:", patch, StringComparison.Ordinal);
-        var hold = MethodBody(patch, "private static bool HoldForWalk(");
-        Assert.Contains("if (!TryPrepareWalkDirection(__instance)) return true;", hold, StringComparison.Ordinal);
-        Assert.Contains("__result = true", hold, StringComparison.Ordinal);
-        Assert.Contains("return false;", hold, StringComparison.Ordinal);
-        var walkDirection = MethodBody(patch, "private static bool DirectionForWalk(");
-        Assert.Contains("if (!TryPrepareWalkDirection(__instance)) return true;", walkDirection, StringComparison.Ordinal);
-        Assert.Contains("__result = _walkDirection", walkDirection, StringComparison.Ordinal);
-        Assert.Contains("success = true", walkDirection, StringComparison.Ordinal);
-        Assert.Contains("return false;", walkDirection, StringComparison.Ordinal);
-        Assert.Contains("_insideWalkCheck = true", MethodBody(patch, "private static void BeginWalkCheck("), StringComparison.Ordinal);
-        var endWalk = MethodBody(patch, "private static Exception EndWalkCheck(");
-        Assert.Contains("_insideWalkCheck = false", endWalk, StringComparison.Ordinal);
-        Assert.Contains("return __exception", endWalk, StringComparison.Ordinal);
-        var prepare = MethodBody(patch, "private static bool TryPrepareWalkDirection(");
-        Assert.Contains("_insideWalkCheck", prepare, StringComparison.Ordinal);
-        Assert.Contains("_holdAnswers", prepare, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthPolicy.WalkDirection", prepare, StringComparison.Ordinal);
-        Assert.Contains("if (flat == null) return false;", prepare, StringComparison.Ordinal);
-        Assert.DoesNotContain("WalkDirection", canGo, StringComparison.Ordinal);
-        Assert.DoesNotContain("WalkDirection", remaining, StringComparison.Ordinal);
-        Assert.DoesNotContain("UnpatchSelf", MethodBody(patch, "private static void UnpatchWalkStop("), StringComparison.Ordinal);
-        Assert.Contains("RopeLengthPatch.Install", registry, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthPatch.Uninstall", registry, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthPolicy.IsPaidOut", draw, StringComparison.Ordinal);
+        // The segment is Cairn's rope at Cairn's shared-rope length. Nothing answers Cairn's
+        // own rope checks in its place.
+        Assert.Contains("SharedRopeGamemode.SettingsType.Default.ropeLengthMeters", shared, StringComparison.Ordinal);
+        Assert.Contains("MaxLengthMeters = maximum", MethodBody(shared, "private static void AttachSegment("), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(roping, "RopeLengthPatch.cs")));
+        Assert.False(File.Exists(Path.Combine(roping, "RopeLengthReadout.cs")));
+        Assert.False(File.Exists(Path.Combine(roping, "RopeLengthPolicy.cs")));
+        Assert.DoesNotContain("RopeLength", registry, StringComparison.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(roping, "*.cs"))
+        {
+            var source = File.ReadAllText(file);
+            Assert.DoesNotContain("nameof(Harness.IsSecured)", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("nameof(Harness.GetRopeDirectionOnHarness)", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("nameof(Harness.LifelineCanGoToward)", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("nameof(Harness.GetRemainingSecuringRopeDistanceOnLifeline)", source, StringComparison.Ordinal);
+        }
 
-        var sync = MethodBody(File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeInterop.Pitons.cs")),
-            "internal static void SyncPitons(");
-        var bootstrap = File.ReadAllText(Path.Combine(ProjectDirectory, "Bootstrap", "Mod.cs"));
-        Assert.Contains("RopeLengthReadout.Tick()", sync, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthReadout.Hide()", sync, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthReadout.Bind", bootstrap, StringComparison.Ordinal);
-        Assert.Contains("RopeLengthReadout.Install", registry, StringComparison.Ordinal);
-        var warning = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "RopeLengthReadout.cs"));
-        Assert.Contains("OnRopeForbidGoingToward", warning, StringComparison.Ordinal);
-        Assert.Contains("HasHiddenReasons", warning, StringComparison.Ordinal);
-        Assert.Contains("TryReadRemaining", warning, StringComparison.Ordinal);
-        Assert.DoesNotContain("ShowMessage", warning, StringComparison.Ordinal);
+        var practice = ReadGameSource("Players", "PracticePartnerController.cs");
+        Assert.Contains("GenerateCurrentClimbModeSetup",
+            MethodBody(practice, "private static ClimbingV2PawnController.ClimbingModeSetup CaptureClimb()"), StringComparison.Ordinal);
+        Assert.Contains("ApplyClimbModeSetup", MethodBody(practice, "private static bool TryRestoreClimb("), StringComparison.Ordinal);
+        Assert.Contains("TryTurnPracticeTie()", MethodBody(practice, "private static void SwitchPlaces("), StringComparison.Ordinal);
     }
 
     [Fact]
     public void ClimbotRopeStaysOff()
     {
-        var source = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "ClimbotRopePatch.cs"));
-        var registry = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "GamePatchRegistry.cs"));
+        var source = ReadGameSource("Roping", "ClimbotRopePatch.cs");
+        var shared = ReadGameSource("Roping", "RopeInterop.SharedRope.cs");
+        var ghosts = ReadGameSource("Players", "RemotePlayerManager.cs");
+        var registry = ReadGameSource("GamePatchRegistry.cs");
+        var bootstrap = File.ReadAllText(Path.Combine(ProjectDirectory, "Bootstrap", "Mod.cs"));
+        var bivouac = ReadGameSource("Bivouac", "BivouacSyncGate.cs");
 
+        // A tied climber's Climbot steps aside, as in Cairn's mode, and comes back on a full untie,
+        // once its climber stands on the wall or on the ground.
+        var reconcile = MethodBody(shared, "private static bool ReconcileSegments(");
+        Assert.Contains("ParkClimbot()", reconcile, StringComparison.Ordinal);
+        Assert.Contains("_climbotOwesBelay = true", reconcile, StringComparison.Ordinal);
+        Assert.Contains("UnparkClimbot()", MethodBody(shared, "internal static void ReturnBelayToClimbot()"), StringComparison.Ordinal);
+        Assert.Contains("SetActive(false)", MethodBody(shared, "private static void ParkClimbot()"), StringComparison.Ordinal);
+
+        // Back from the tie, Climbot takes the pitons left up there through Cairn's own clip.
+        Assert.Contains("ReturnBelayToClimbot()", MethodBody(shared, "internal static void TickSharedRope("), StringComparison.Ordinal);
+        Assert.Contains("ReturnBelayToClimbot()", MethodBody(ReadGameSource("Roping", "RopeInterop.Fall.cs"),
+            "internal static void FinishLeavingUntie()"), StringComparison.Ordinal);
+        Assert.Contains("ClimbotReturnPolicy.Decide(", MethodBody(shared, "internal static void ReturnBelayToClimbot()"), StringComparison.Ordinal);
+        Assert.Contains(".AttachToPiton(", MethodBody(shared, "private static int ClipPlacedPitons("), StringComparison.Ordinal);
+        // A swing the untie cut short comes down through Cairn's own call.
+        Assert.Contains("EndLeftoverSwing(", MethodBody(shared, "internal static void ReturnBelayToClimbot()"), StringComparison.Ordinal);
+        Assert.Contains(".SwingUnspawnCurrentPivotAndExtremity()",
+            MethodBody(shared, "private static void EndLeftoverSwing("), StringComparison.Ordinal);
+        Assert.Contains("UnparkClimbot()", MethodBody(shared, "internal static void DetachAllSegments()"), StringComparison.Ordinal);
+
+        // Elsewhere, that climber's ghost Climbot keeps its rope object but does not draw it.
         Assert.Contains("ShouldDisplayRope", source, StringComparison.Ordinal);
         Assert.DoesNotContain("ForceHidden", source, StringComparison.Ordinal);
         Assert.DoesNotContain("NetplayRemoteClimbot.Update", source, StringComparison.Ordinal);
-        Assert.Contains("HideRemote", source, StringComparison.Ordinal);
-        Assert.Contains("TeamAnchorSession.IsLocalLeader", source, StringComparison.Ordinal);
-        Assert.Contains("TeamAnchorChain.KeepsClimbotCoil", source, StringComparison.Ordinal);
-        Assert.Contains("TeamAnchorChain.FollowerKeepsSecuringClip", source, StringComparison.Ordinal);
-        Assert.Contains("TeamAnchorSession.LeaderLeft", source, StringComparison.Ordinal);
-        Assert.Contains("HasSecuringRope", source, StringComparison.Ordinal);
-        Assert.Contains("SetAttachedToHarness(true)", source, StringComparison.Ordinal);
-        Assert.Contains("SetAttachedToHarness(false)", source, StringComparison.Ordinal);
-        Assert.Contains("IsAttached", source, StringComparison.Ordinal);
-        Assert.Contains("SetRopeActive(false, false)", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("Object.Destroy", source, StringComparison.Ordinal);
         Assert.Contains("SetVisible(false, false)", source, StringComparison.Ordinal);
-        Assert.Contains("RecallClimbot()", source, StringComparison.Ordinal);
-        Assert.Contains("OrderToStopSecuring()", source, StringComparison.Ordinal);
-        Assert.Contains("ClimbotRecall.Decide", source, StringComparison.Ordinal);
-        Assert.Contains("ClimbotRecall.IsStuckBelay", source, StringComparison.Ordinal);
         Assert.Contains("SaveStillLoading()", source, StringComparison.Ordinal);
         Assert.Contains("LoadingState.LoadingSave", source, StringComparison.Ordinal);
-        var robot = MethodBody(source, "private static void AfterLocalRobot(");
-        var loading = robot.IndexOf("SaveStillLoading()", StringComparison.Ordinal);
-        var camp = robot.IndexOf("BivouacSyncGate.AtCamp", StringComparison.Ordinal);
-        var armed = robot.IndexOf("TeamAnchorSession.RulesArmed", StringComparison.Ordinal);
-        var unclip = robot.IndexOf("SetAttachedToHarness(false)", StringComparison.Ordinal);
-        Assert.True(loading >= 0 && loading < camp && camp < armed && armed < unclip);
-        var followerClip = robot.IndexOf("FollowerKeepsSecuringClip", StringComparison.Ordinal);
-        var choose = robot.IndexOf("ChooseHarness(", StringComparison.Ordinal);
-        var deactivate = robot.IndexOf("SetRopeActive(false, false)", StringComparison.Ordinal);
-        Assert.True(followerClip >= 0 && followerClip < choose && choose < unclip && deactivate > unclip);
-        var line = MethodBody(source, "private static void AfterRopeLine(");
-        Assert.Contains("BivouacSyncGate.AtCamp", line, StringComparison.Ordinal);
-        Assert.Contains("TeamAnchorSession.RulesArmed", line, StringComparison.Ordinal);
-        Assert.DoesNotContain("HandBackToCairn", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("IsLinked", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("Object.Destroy", source, StringComparison.Ordinal);
-        var session = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "TeamAnchorSession.cs"));
-        var bootstrap = File.ReadAllText(Path.Combine(ProjectDirectory, "Bootstrap", "Mod.cs"));
-        var bivouac = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Bivouac", "BivouacSyncGate.cs"));
-        Assert.Contains("RulesArmed = true", session, StringComparison.Ordinal);
-        Assert.DoesNotContain("RulesArmed", MethodBody(session, "internal static void Clear("), StringComparison.Ordinal);
-        Assert.DoesNotContain("HandBackToCairn", session, StringComparison.Ordinal);
-        Assert.DoesNotContain("HandBackToCairn", bootstrap, StringComparison.Ordinal);
-        Assert.DoesNotContain("HandBackToCairn", bivouac, StringComparison.Ordinal);
-        Assert.DoesNotContain("DisarmRules", bivouac, StringComparison.Ordinal);
-        Assert.DoesNotContain("RestForBivouac", bivouac, StringComparison.Ordinal);
+        Assert.Contains("BivouacSyncGate.AtCamp", MethodBody(source, "private static void AfterRopeLine("), StringComparison.Ordinal);
+        Assert.Contains("RopeLinkState.IsTied(rp.Id)", ghosts, StringComparison.Ordinal);
+        Assert.Contains("ClimbotRopePatch.HideRemote", ghosts, StringComparison.Ordinal);
+        Assert.Contains("ClimbotRopePatch.ShowRemote", ghosts, StringComparison.Ordinal);
+
+        // The Rope Team rules stay armed through camp and drop when the session ends.
         Assert.Contains("RulesArmed", bootstrap, StringComparison.Ordinal);
+        Assert.DoesNotContain("Disarm", bivouac, StringComparison.Ordinal);
+        Assert.DoesNotContain("HandBackToCairn", bivouac, StringComparison.Ordinal);
+        Assert.DoesNotContain("RestForBivouac", bivouac, StringComparison.Ordinal);
         Assert.Contains("ClimbotRopePatch.Install", registry, StringComparison.Ordinal);
         Assert.Contains("ClimbotRopePatch.Uninstall", registry, StringComparison.Ordinal);
     }
@@ -555,19 +429,24 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
-    public void TheTiedLeaderPassesCairnsRopeHeadCheck()
+    public void OnlyTheHighestClimberPlaces()
     {
-        var source = File.ReadAllText(Path.Combine(
-            ProjectDirectory, "Internal", "Game", "Roping", "TeamPitonPlacePatch.cs"));
+        var source = ReadGameSource("Roping", "TeamPitonPlacePatch.cs");
+        var roles = ReadGameSource("Roping", "RopeTeamRoles.cs");
 
+        // Cairn asks whether this client is the rope head before it arms a piton without
+        // Climbot; outside a room that answer is always false, so the rope answers it.
         Assert.Contains("IsLocalClientRopeHead", source, StringComparison.Ordinal);
-        Assert.Contains("nameof(ApplyLeaderRule)", source, StringComparison.Ordinal);
+        Assert.Contains("nameof(AnswerRopeHead)", source, StringComparison.Ordinal);
+        // The two ways in are refused below the head. Cairn's own check takes its reason
+        // as an out enum and is not patched.
+        Assert.Contains("nameof(CrossMenuAddPitonAction.IsAvailable)", source, StringComparison.Ordinal);
+        Assert.Contains("nameof(ClimbingGearItem.CanUse)", source, StringComparison.Ordinal);
         Assert.Contains("postfix:", source, StringComparison.Ordinal);
         Assert.Contains("AllowsPlacement", source, StringComparison.Ordinal);
-        Assert.Contains("NetplayNotRopeHead", source, StringComparison.Ordinal);
-        Assert.Contains("PitonUnusabilityReason.Usable", source, StringComparison.Ordinal);
-        Assert.Contains("LeaderLeft", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("RefuseWhenFollower", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("CanAddPiton", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("PitonUnusabilityReason", source, StringComparison.Ordinal);
+        Assert.Contains("RopeChainRules.MayPlace(LocalRole)", roles, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -586,7 +465,7 @@ public sealed class ArchitectureBoundaryTests
         Assert.Contains("lamp.SetMode(", lamp, StringComparison.Ordinal);
         Assert.Contains("instance.currentFrame = frame", setFrame, StringComparison.Ordinal);
         Assert.Contains("lifeline.AddPiton(", pitons, StringComparison.Ordinal);
-        Assert.Contains("lifeline.DetachPiton(", pitons, StringComparison.Ordinal);
+        Assert.Contains("lifeline.RemovePiton(", pitons, StringComparison.Ordinal);
         Assert.Contains("PlacedPitons", pitons, StringComparison.Ordinal);
 
         var combined = string.Concat(localPlayer, mainMenu, time, lamp, setFrame, pitons);
@@ -618,41 +497,6 @@ public sealed class ArchitectureBoundaryTests
     private static string ReadGameSource(params string[] relativePath)
         => File.ReadAllText(relativePath.Aggregate(
             Path.Combine(ProjectDirectory, "Internal", "Game"), Path.Combine));
-
-    /// <summary>
-    /// The cloned rope part keeps the prefab's full length. Setting that length from
-    /// Attach runs during Update, which Cairn rejects, so the line stays at the horizon.
-    /// </summary>
-    private static void AssertPartnerRopeLengthIsAppliedFromFixedUpdate(string interop)
-    {
-        var attach = MethodBody(interop, "public bool Attach()");
-        var snap = MethodBody(interop, "internal void ApplyPendingSnap()");
-        var finish = MethodBody(interop, "internal void FinishSnapAfterPhysics()");
-        var beforePhysics = MethodBody(interop, "internal static bool BeforeRopePhysics(");
-
-        Assert.DoesNotContain("_rope.RequestSetLength", attach, StringComparison.Ordinal);
-        Assert.DoesNotContain("_rope.SetLengthInstant", attach, StringComparison.Ordinal);
-        Assert.DoesNotContain("_rope.TeleportOnAttachPoints", attach, StringComparison.Ordinal);
-        Assert.Contains("_pendingSnapLength = initialLength", attach, StringComparison.Ordinal);
-        Assert.Contains("SetRopeRendered(false)", attach, StringComparison.Ordinal);
-
-        Assert.Contains("SetLengthInstant(length)", snap, StringComparison.Ordinal);
-        Assert.Contains("RequestSetLength(length, false, true)", snap, StringComparison.Ordinal);
-        Assert.Contains(
-            "TeleportOnAttachPoints(RopeTeleportMode.PreTeleportOnLineAndFabrik, false, false)",
-            snap, StringComparison.Ordinal);
-        Assert.Contains("RopeAttachmentPolicy.SnapLanded(length, reported)", finish, StringComparison.Ordinal);
-        Assert.Contains("LayParticlesOnSegment()", finish, StringComparison.Ordinal);
-        Assert.Contains("DrawHarnessLine()", finish, StringComparison.Ordinal);
-        Assert.Contains("FollowHarnesses(", MethodBody(interop, "public bool Maintain()"), StringComparison.Ordinal);
-        Assert.Contains("DrawHarnessLine()", MethodBody(interop, "private void FollowHarnesses("), StringComparison.Ordinal);
-        Assert.DoesNotContain("SetRopeRendered(true)", interop, StringComparison.Ordinal);
-        Assert.Contains("ApplyPendingSnap()", beforePhysics, StringComparison.Ordinal);
-        // Skipping FixedUpdate while the session is still waiting aborts ForceInitialize
-        // on a retie, and the cloned part keeps the prefab length.
-        Assert.Contains("if (!IsNativeBelayEngaged) return true;", beforePhysics, StringComparison.Ordinal);
-        Assert.DoesNotContain("ReleaseAllAnchors()", beforePhysics, StringComparison.Ordinal);
-    }
 
     private static string MethodBody(string source, string signature)
     {

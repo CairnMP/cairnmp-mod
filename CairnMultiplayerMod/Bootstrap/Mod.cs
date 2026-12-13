@@ -134,10 +134,6 @@ public partial class Mod : MelonMod
         try
         {
             Features.RegisterAll(FeatureRegistry.CreateAll(), new Version(Protocol.GameVersion));
-            RopeInterop.BindPitonPoolChannel(
-                Features.RegisterStream("rope.piton-pool", RopeInterop.AcceptPitonPool));
-            RopeInterop.BindTopAnchorChannel(
-                Features.RegisterStream("rope.top-anchor", RopeInterop.AcceptTopAnchor));
             RopeInterop.BindFallChannel(
                 Features.RegisterStream("rope.fall-state", RopeInterop.AcceptFallState));
         }
@@ -162,7 +158,7 @@ public partial class Mod : MelonMod
     {
         _connectKey = ParseKey(ModConfig.ConnectKey.Value, Key.F5);
         _disconnectKey = ParseKey(ModConfig.DisconnectKey.Value, Key.F6);
-        Network = new NetworkManager(RopeLinkState.Links);
+        Network = new NetworkManager(() => RopeLinkState.Links);
         Lobby = new SteamLobbyManager();
         _panel = MultiplayerPanelFactory.Create(Lobby, SummitWorldInterop.WhyUnavailable);
         _mainMenu = new MainMenuAdapter(OnSoloModeSelected);
@@ -186,9 +182,9 @@ public partial class Mod : MelonMod
         PitonRecoverySession.Bind(
             () => Network?.IsHandshakeComplete == true
                   && _runtimeState.ModeRules.Mode == MultiplayerMode.RopeTeam
-                  && TeamAnchorSession.RulesArmed,
+                  && RopeTeamRoles.RulesArmed,
             _hud);
-        TeamAnchorSession.Bind(
+        RopeTeamRoles.Bind(
             () => Network?.IsHandshakeComplete == true
                   && _runtimeState.ModeRules.Mode == MultiplayerMode.RopeTeam);
         // The mode defaults to Rope Team for solo too. The lobby, the handshake, or the
@@ -201,7 +197,6 @@ public partial class Mod : MelonMod
                   && (Network?.IsHandshakeComplete == true
                       || Lobby.IsInLobby
                       || StoryLaunchSetupPatch.MultiplayerStoryPending));
-        RopeLengthReadout.Bind(_hud);
         RopeInterop.BindFallHud(_hud);
         PracticePartnerController.Bind(_hud);
         Func<bool> ropeTeamSession = () =>
@@ -325,21 +320,18 @@ public partial class Mod : MelonMod
             RemotePlayerManager.OnPlayerLeft(id);
             RopeLinkState.RemovePlayer(id);
         };
-        Network.OnRopeClip += (from, target, clip) =>
+        Network.OnRopeClip += (owner, next, clip) =>
         {
-            if (!clip)
-                RopeInterop.PrepareUntie(from, target, TeamAnchorSession.IsLocalLeader, from == Network.LocalPlayerId);
-            var samePair = TeamAnchorSession.ResumesHeldPair(from, target);
-            var movePitons = PitonReturn.ReturnsOnRopeUp(
-                samePair, TeamAnchorSession.LeaderLeft, TopAnchorSession.HasStick);
-            RopeLinkState.Apply(from, target, clip);
-            TeamAnchorSession.OnClip(Network.LocalPlayerId, from, target, clip);
-            if (clip && movePitons && TeamAnchorSession.IsLinked)
-            {
-                RopeInterop.BeginPitonPool(Network);
-                if (!samePair && !BivouacSyncGate.AtCamp)
-                    RopeInterop.ReplayPitonsOnLink(Network);
-            }
+            var self = Network.LocalPlayerId;
+            var other = owner == self ? next : next == self ? owner : 0;
+            // An untie this climber pressed was prepared before it was sent.
+            if (!clip && other > 0)
+                RopeInterop.PrepareUntie(other, localUntied: false);
+            RopeLinkState.Apply(owner, next, clip);
+            if (!clip || other <= 0 || !RopeLinkState.IsLinked(owner, next)) return;
+            RopeTeamRoles.Arm();
+            if (!BivouacSyncGate.AtCamp)
+                RopeInterop.ReplayPitonsOnLink(Network, other);
         };
 
         // Recorded whatever the local player is doing; the Lifeline catches up on the next
@@ -348,20 +340,10 @@ public partial class Mod : MelonMod
         {
             if (!PitonAuthority.IsOtherClimbersPiton(placed.FromPlayerId, Network.LocalPlayerId))
                 return;
-            RopeInterop.KnowRemotePiton(placed);
-            TeamAnchorSession.NoteRemotePlacement(placed.FromPlayerId, placed.PitonId,
-                new System.Numerics.Vector3(placed.PosX, placed.PosY, placed.PosZ));
+            RopeInterop.KnowRemotePiton(placed, Network.LocalPlayerId);
         };
-        Network.OnPitonRemoved += pkt =>
-        {
-            RopeInterop.ForgetRemotePiton(pkt.PitonId);
-            TeamAnchorSession.NoteAuthoritativeRemoval(pkt.PitonId);
-        };
-        Network.OnOwnPitonRecovered += id =>
-        {
-            RopeInterop.ForgetOwnPiton(id);
-            TeamAnchorSession.NoteLocalRemoval(id);
-        };
+        Network.OnPitonRemoved += pkt => RopeInterop.ForgetRemotePiton(pkt.PitonId);
+        Network.OnOwnPitonRecovered += RopeInterop.ForgetOwnPiton;
         Network.OnTeleport += pkt =>
         {
             // The player may have entered a bivouac between the host check and delivery.

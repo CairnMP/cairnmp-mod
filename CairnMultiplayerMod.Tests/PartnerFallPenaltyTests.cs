@@ -118,13 +118,11 @@ public sealed class PartnerFallPenaltyTests
             localIsLeader: true, localUntied: true, localHanging: false, partnerHanging: true);
         Assert.False(cut.DropLocal);
         Assert.True(cut.RefillGrip);
-        Assert.False(cut.HoldStaff);
 
         var follower = PartnerFallPenalty.Untie(
             localIsLeader: false, localUntied: false, localHanging: true, partnerHanging: false);
         Assert.True(follower.DropLocal);
         Assert.False(follower.RefillGrip);
-        Assert.False(follower.HoldStaff);
     }
 
     [Fact]
@@ -134,7 +132,6 @@ public sealed class PartnerFallPenaltyTests
             localIsLeader: true, localUntied: false, localHanging: true, partnerHanging: false);
         Assert.True(leader.DropLocal);
         Assert.False(leader.RefillGrip);
-        Assert.False(leader.HoldStaff);
     }
 
     [Fact]
@@ -154,23 +151,20 @@ public sealed class PartnerFallPenaltyTests
             localIsLeader: true, localUntied: true, localHanging: true, partnerHanging: false);
         Assert.True(onlySelf.DropLocal);
         Assert.False(onlySelf.RefillGrip);
-        Assert.False(onlySelf.HoldStaff);
     }
 
     [Fact]
-    public void AnUntieWithNobodyHangingForcesNoFallAndKeepsTheStaff()
+    public void AnUntieWithNobodyHangingForcesNoFall()
     {
         var calm = PartnerFallPenalty.Untie(
             localIsLeader: true, localUntied: true, localHanging: false, partnerHanging: false);
         Assert.False(calm.DropLocal);
         Assert.False(calm.RefillGrip);
-        Assert.True(calm.HoldStaff);
 
         var follower = PartnerFallPenalty.Untie(
             localIsLeader: false, localUntied: true, localHanging: false, partnerHanging: false);
         Assert.False(follower.DropLocal);
         Assert.False(follower.RefillGrip);
-        Assert.True(follower.HoldStaff);
     }
 
     [Fact]

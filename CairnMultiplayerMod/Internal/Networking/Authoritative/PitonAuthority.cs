@@ -27,6 +27,14 @@ internal sealed class PitonAuthority
     internal const int MaxPitonsPerSession = 1024;
     private readonly PeerBudget _placementBudget;
     private readonly PeerBudget _recoveryBudget;
+    private readonly Func<IReadOnlyList<(int Owner, int Next)>> _ropeLinks;
+    private readonly ClimberPosition _climberPosition;
+    private readonly Action<int, uint, string> _onTakeRefused;
+
+    /// <summary>Where the host last saw a climber. False when it has no pose for them.</summary>
+    internal delegate bool ClimberPosition(int playerId, out float x, out float y, out float z);
+
+    private static readonly IReadOnlyList<(int Owner, int Next)> NoLinks = Array.Empty<(int Owner, int Next)>();
 
     internal PitonAuthority(IAuthoritativeSink sink,
         Action<ServerPitonPlaced> onLocalPitonSpawn,
@@ -38,20 +46,40 @@ internal sealed class PitonAuthority
         Action<ServerPitonRemoved> onLocalPitonDespawn, Func<double> clock)
         : this(sink, onLocalPitonSpawn, onLocalPitonDespawn, clock, null) { }
 
-    /// <param name="onLocalPitonRecovered">A client took up one of the host's own pitons;
-    /// receives the host's local id for it.</param>
     internal PitonAuthority(IAuthoritativeSink sink,
         Action<ServerPitonPlaced> onLocalPitonSpawn,
         Action<ServerPitonRemoved> onLocalPitonDespawn, Func<double> clock,
         Action<uint> onLocalPitonRecovered)
+        : this(sink, onLocalPitonSpawn, onLocalPitonDespawn, clock, onLocalPitonRecovered, null, null) { }
+
+    /// <param name="onLocalPitonRecovered">A client took up one of the host's own pitons;
+    /// receives the host's local id for it.</param>
+    /// <param name="ropeLinks">The rope segments the host has accepted. Null treats every
+    /// climber as untied.</param>
+    /// <param name="climberPosition">Where each climber is, for the reach of a take-up. Null
+    /// skips the reach check.</param>
+    /// <param name="onTakeRefused">A take-up was refused: the taker, the host's piton id and
+    /// why. For the log only.</param>
+    internal PitonAuthority(IAuthoritativeSink sink,
+        Action<ServerPitonPlaced> onLocalPitonSpawn,
+        Action<ServerPitonRemoved> onLocalPitonDespawn, Func<double> clock,
+        Action<uint> onLocalPitonRecovered,
+        Func<IReadOnlyList<(int Owner, int Next)>> ropeLinks,
+        ClimberPosition climberPosition,
+        Action<int, uint, string> onTakeRefused = null)
     {
+        _onTakeRefused = onTakeRefused;
         _placementBudget = new PeerBudget(16, 2, clock);
         _recoveryBudget = new PeerBudget(16, 2, clock);
         _sink = sink;
         _onLocalPitonSpawn = onLocalPitonSpawn;
         _onLocalPitonDespawn = onLocalPitonDespawn;
         _onLocalPitonRecovered = onLocalPitonRecovered;
+        _ropeLinks = ropeLinks;
+        _climberPosition = climberPosition;
     }
+
+    private IReadOnlyList<(int Owner, int Next)> Links => _ropeLinks?.Invoke() ?? NoLinks;
 
     public void OnClientPacket(int playerId, PacketId id, BinaryReader payload)
     {
@@ -84,7 +112,7 @@ internal sealed class PitonAuthority
         }
     }
 
-    /// <summary>A piton placed by the other climber. This climber's own stays out of the replica list.</summary>
+    /// <summary>A piton placed by another climber. This climber's own stays out of the replica list.</summary>
     internal static bool IsOtherClimbersPiton(int fromPlayerId, int localPlayerId)
         => fromPlayerId != localPlayerId;
 
@@ -158,6 +186,7 @@ internal sealed class PitonAuthority
     private void Place(int playerId, uint clientId, ServerPitonPlaced fields, bool spawnLocalGhost, int exceptPlayerId)
     {
         if (playerId < 0 || clientId == 0) return;
+        if (!RopeChainRules.MayPlaceOnRopeOf(playerId, fields.RopeOwnerId, Links)) return;
         if (_authIdByClient.ContainsKey((playerId, clientId))) return;
         if (_pitons.Count >= MaxPitonsPerSession || _nextAuthId == uint.MaxValue) return;
         var owned = 0;
@@ -191,7 +220,11 @@ internal sealed class PitonAuthority
     /// </summary>
     private void Recover(int requesterId, uint authId, bool requesterIsHost)
     {
-        if (!_pitons.ContainsKey(authId)) return;
+        if (!_pitons.TryGetValue(authId, out var placed))
+        {
+            _onTakeRefused?.Invoke(requesterId, authId, "unknown piton");
+            return;
+        }
 
         (int playerId, uint clientId) owner = default;
         var found = false;
@@ -209,7 +242,12 @@ internal sealed class PitonAuthority
             Remove(owner.playerId, owner.clientId, despawnLocalGhost: !requesterIsHost, exceptPlayerId: requesterId);
             return;
         }
-        if (!_recoveryBudget.Take(requesterId)) return;
+        var refusal = TakeRefusal(requesterId, placed);
+        if (refusal != null)
+        {
+            _onTakeRefused?.Invoke(requesterId, authId, refusal);
+            return;
+        }
 
         var hostOwned = _hostOwned.Remove(authId);
         _authIdByClient.Remove(owner);
@@ -228,6 +266,28 @@ internal sealed class PitonAuthority
             _sink.SendTo(owner.playerId, PacketId.ServerPitonRecovered,
                 new ServerPitonRecovered { ByPlayerId = requesterId, PitonId = owner.clientId },
                 NetReliability.ReliableOrdered);
+    }
+
+    /// <summary>Why a take-up is refused, or null when it stands.</summary>
+    private string TakeRefusal(int requesterId, ServerPitonPlaced placed)
+    {
+        if (!RopeChainRules.MayTakeFromRopeOf(requesterId, placed.RopeOwnerId, Links)) return "not on the taker's rope";
+        // Climbot collects along its climber's rope, far from them: a piton on the taker's
+        // own rope is theirs to take from anywhere.
+        if (placed.RopeOwnerId != requesterId && !WithinReach(requesterId, placed)) return "out of reach";
+        return _recoveryBudget.Take(requesterId) ? null : "rate limit";
+    }
+
+    private bool WithinReach(int playerId, ServerPitonPlaced placed)
+    {
+        if (_climberPosition == null) return true;
+        if (!_climberPosition(playerId, out var x, out var y, out var z)) return false;
+        var dx = x - placed.PosX;
+        var dy = y - placed.PosY;
+        var dz = z - placed.PosZ;
+        var distanceSquared = dx * dx + dy * dy + dz * dz;
+        return float.IsFinite(distanceSquared)
+               && distanceSquared <= RopeChainRules.RecoverReachMeters * RopeChainRules.RecoverReachMeters;
     }
 
     private uint ResolveAuthId(int playerId, uint clientId)
@@ -253,5 +313,6 @@ internal sealed class PitonAuthority
             Quality = pkt.Quality,
             PitonHp = pkt.PitonHp,
             ItemId = pkt.ItemId,
+            RopeOwnerId = pkt.RopeOwnerId,
         };
 }

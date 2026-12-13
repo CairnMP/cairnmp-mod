@@ -2,7 +2,6 @@ using System;
 using CairnMultiplayer.Shared;
 using CairnMultiplayerMod.Internal.Diagnostics;
 using CairnMultiplayerMod.Internal.Game.Players;
-using CairnMultiplayerMod.Internal.Game.Roping;
 using CairnMultiplayerMod.Internal.Networking;
 using CairnMultiplayerMod.Internal.UI;
 using Il2CppInterop.Runtime;
@@ -190,8 +189,6 @@ internal sealed class BivouacSyncGate
         _resetSyncTimers();
         WeatherInterop.ResetRemoteState();
         RemotePlayerManager.ClearAll();
-        // Ghosts are gone, so a rope left pinned to a harness would point into the void.
-        RopeInterop.ReleaseAllAnchors();
         _setLocalState(PlayerState.Loading);
         // Remember the pawn's position on entry: used by the anti-lockup guard
         // (a pawn that has moved = we're climbing again).

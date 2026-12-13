@@ -72,7 +72,7 @@ internal static unsafe class TeleportInterop
             return false;
         }
 
-        Roping.RopeInterop.ReleaseAllAnchors();
+        Roping.RopeInterop.DetachAllSegments();
 
         if (TryTeleportAcrossZones(position, yawDeg))
             return true;

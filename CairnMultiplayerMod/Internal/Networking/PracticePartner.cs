@@ -89,7 +89,8 @@ internal readonly struct PracticeSpot
 
 /// <summary>
 /// Trading places with the practice climber. The other body keeps the spot you leave.
-/// The job, when the rope is tied, stays with the body.
+/// When the rope is tied, the rope stays with the body: whoever ends up in the body that
+/// owned the segment owns it, so one player can try both ends of a segment.
 /// </summary>
 internal static class PracticeSwap
 {
@@ -104,8 +105,8 @@ internal static class PracticeSwap
 
     internal const string FailedText = "Could not switch places";
     internal const string UntiedText = "H switches back";
-    internal const string LeadingText = "Leading — H switches back";
-    internal const string FollowingText = "Following — H switches back";
+    internal const string LeadingText = "Your rope — H switches back";
+    internal const string FollowingText = "His rope — H switches back";
 
     internal readonly struct Result
     {
@@ -131,7 +132,7 @@ internal static class PracticeSwap
         return Block.None;
     }
 
-    /// <summary>You take his spot. He keeps yours. A tied rope gives you the job his body had.</summary>
+    /// <summary>You take his spot. He keeps yours. A tied rope gives you the segment his body had.</summary>
     internal static Result Exchange(PracticeSpot you, PracticeSpot them, bool tied, bool youLead)
         => new(them, you, tied ? !youLead : youLead);
 

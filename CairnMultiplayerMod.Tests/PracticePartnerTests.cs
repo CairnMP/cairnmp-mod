@@ -171,21 +171,6 @@ public sealed class PracticePartnerTests
     }
 
     [Fact]
-    public void PracticeFollowerTakeUsesHisDistanceAndNotTheLeaders()
-    {
-        Assert.True(PracticePitonTake.OffersChainPiton(
-            linked: true, localIsLeader: true, PracticePartner.PlayerId, onChain: true,
-            distanceMeters: PitonRecoveryPolicy.ReachMeters));
-        Assert.False(PracticePitonTake.OffersChainPiton(
-            linked: true, localIsLeader: true, PracticePartner.PlayerId, onChain: true,
-            distanceMeters: PitonRecoveryPolicy.ReachMeters + 0.01f));
-        Assert.False(PracticePitonTake.OffersChainPiton(
-            linked: true, localIsLeader: true, followerId: 4, onChain: true, distanceMeters: 0.1f));
-        Assert.False(PracticePitonTake.OffersChainPiton(
-            linked: true, localIsLeader: false, PracticePartner.PlayerId, onChain: true, distanceMeters: 0.1f));
-    }
-
-    [Fact]
     public void PublicPlayerListOmitsThePracticeClimber()
     {
         Assert.False(PracticePartner.IsPublicRemote(PracticePartner.PlayerId));
@@ -199,7 +184,7 @@ public sealed class PracticePartnerTests
         Assert.Equal("H", PracticePartnerController.MoveKeyName);
         Assert.NotEqual(RopeCoupleController.ToggleKeyName, PracticePartnerController.SpawnKeyName);
         Assert.NotEqual(PitonRecoverySession.TakeKeyName, PracticePartnerController.MoveKeyName);
-        Assert.Equal("Partner takes piton", PitonRecoverySession.PartnerTakeText);
+        Assert.Equal("Pass piton", PitonRecoverySession.PassText);
         Assert.Equal("Tap", PitonRecoverySession.TakeCue);
     }
 }

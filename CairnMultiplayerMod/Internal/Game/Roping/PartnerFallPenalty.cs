@@ -34,37 +34,30 @@ internal readonly struct PartnerHold
     internal bool Drain { get; }
 }
 
-/// <summary>What an untie does to a hanging climber, and to the leader's grip.</summary>
+/// <summary>What an untie does to a hanging climber, and to the upper climber's grip.</summary>
 internal readonly struct PartnerUntie
 {
-    internal PartnerUntie(bool dropLocal, bool refillGrip, bool holdStaff)
+    internal PartnerUntie(bool dropLocal, bool refillGrip)
     {
         DropLocal = dropLocal;
         RefillGrip = refillGrip;
-        HoldStaff = holdStaff;
     }
 
     /// <summary>This climber was hanging, so the untie drops them.</summary>
     internal bool DropLocal { get; }
 
-    /// <summary>The leader cut the follower loose and gets a full grip back.</summary>
+    /// <summary>The upper climber cut the one below loose and gets a full grip back.</summary>
     internal bool RefillGrip { get; }
-
-    /// <summary>Nobody was hanging, so a planted staff may keep the chain.</summary>
-    internal bool HoldStaff { get; }
-
-    /// <summary>A hanging untie must not leave the chain to catch the fall.</summary>
-    internal bool ForceRelease => !HoldStaff;
 }
 
 /// <summary>
-/// The rope-team answer when the other climber comes off the wall, dangles on the rope,
-/// hangs in the air, or sits off belay. A hang on a hold does not count. The follower
-/// braces while the leader is hanging, and lets go when the leader is standing or
-/// walking. The leader's grip empties while the
-/// follower hangs. An untie drops whoever is hanging.
-/// Only the leader's cut fills their grip. An empty chain still uses Cairn's own
-/// unsecured fall, elsewhere.
+/// The rope-team answer when a neighbour on the rope comes off the wall, dangles on the
+/// rope, hangs in the air, or sits off belay. A hang on a hold does not count. Here the
+/// "leader" is the upper climber of one tie and the "follower" the lower one. The lower
+/// climber braces while the upper one is hanging, and lets go when they stand or walk.
+/// The upper climber's grip empties while the lower one hangs. An untie drops whoever is
+/// hanging. Only the upper climber's cut fills their grip. A segment without a piton
+/// still uses Cairn's own unsecured fall, elsewhere.
 /// </summary>
 internal static class PartnerFallPenalty
 {
@@ -77,8 +70,8 @@ internal static class PartnerFallPenalty
         if (offBelay || IsOffBelayModule(moduleName)) return PartnerPose.Hanging;
         if (falling || IsFallModule(moduleName)) return PartnerPose.Hanging;
         if (IsSuspendedOnRope(moduleName) || voidHang) return PartnerPose.Hanging;
-        var module = TopAnchorPolicy.Classify(moduleName);
-        if (module is TopAnchorModule.Wall or TopAnchorModule.Mantling or TopAnchorModule.GetUpFromClimb)
+        var module = ClimbModulePolicy.Classify(moduleName);
+        if (module is ClimbModuleKind.Wall or ClimbModuleKind.Mantling or ClimbModuleKind.GetUpFromClimb)
             return PartnerPose.Climbing;
         return PartnerPose.OnGround;
     }
@@ -111,9 +104,8 @@ internal static class PartnerFallPenalty
 
     internal static PartnerUntie Untie(bool localIsLeader, bool localUntied, bool localHanging, bool partnerHanging)
     {
-        var hanging = localHanging || partnerHanging;
         var refill = localIsLeader && localUntied && partnerHanging;
-        return new PartnerUntie(localHanging, refill, holdStaff: !hanging);
+        return new PartnerUntie(localHanging, refill);
     }
 
     /// <summary>A rappel, an abseil, or a rope hang. A hold on the wall is not this.</summary>
