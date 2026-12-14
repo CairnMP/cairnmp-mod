@@ -13,6 +13,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 | Version | Date | Channel | Highlights |
 | --- | --- | --- | --- |
+| [2.9.0](#290--2026-12-14-beta) | 2026-12-14 | Beta | Rope Team for up to eight climbers on Cairn's own rope |
 | [2.8.0](#280--2026-12-11-stable) | 2026-12-11 | Stable | Rope Team rebuild, controller radial menu and a redrawn multiplayer panel |
 | [2.7.1](#271--2026-12-07-beta) | 2026-12-07 | Beta | Higher frame rate in multiplayer sessions |
 | [2.7.0](#270--2026-11-22-beta) | 2026-11-22 | Beta | Rope Team saves wherever Cairn allows |
@@ -51,7 +52,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
-## [Unreleased]
+## [2.9.0] — 2026-12-14 (beta)
 
 > The lobby protocol goes from 18 to **19**: every lobby member must update.
 
