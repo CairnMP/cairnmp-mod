@@ -429,6 +429,16 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void TheRestWaitsOnWhereAPartnerStandsNotOnTheirAnimationRoot()
+    {
+        var reach = MethodBody(ReadGameSource("Bivouac", "BivouacEntryGatePatch.cs"),
+            "private static bool PartnersAreHere(");
+
+        Assert.Contains("TryGetLinkPosition(player.Id", reach, StringComparison.Ordinal);
+        Assert.DoesNotContain("player.X", reach, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OnlyTheHighestClimberPlaces()
     {
         var source = ReadGameSource("Roping", "TeamPitonPlacePatch.cs");

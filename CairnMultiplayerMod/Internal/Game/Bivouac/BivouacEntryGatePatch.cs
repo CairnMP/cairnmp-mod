@@ -1,6 +1,8 @@
 using System;
+using CairnMultiplayer.Shared;
 using CairnMultiplayerMod.Internal.Diagnostics;
 using CairnMultiplayerMod.Internal.Game;
+using CairnMultiplayerMod.Internal.Game.Players;
 using CairnMultiplayerMod.Internal.Networking;
 using HarmonyLib;
 using Il2CppTheGameBakers.Cairn;
@@ -21,6 +23,7 @@ internal static class BivouacEntryGatePatch
 
     private static readonly HarmonyLib.Harmony Harmony = new("CairnMultiplayerMod.BivouacEntry");
     private static bool _installed;
+    private static float _nextHeldRestLogAt;
     private static HudAdapter _hud;
     private static Func<NetworkManager> _network;
     private static Func<string> _localScene;
@@ -74,7 +77,7 @@ internal static class BivouacEntryGatePatch
 
     private static bool BlockUntilPartnerArrives(BivouacInteractionProvider __instance)
     {
-        if (__instance == null || !_ropeTeamSession() || PartnersAreHere(__instance))
+        if (__instance == null || !_ropeTeamSession() || PartnersAreHere(__instance, out var away))
         {
             _hud?.HideMessage(MessageId);
             RememberCamp(__instance);
@@ -82,11 +85,13 @@ internal static class BivouacEntryGatePatch
         }
 
         _hud?.ShowMessage(MessageId, WaitText, NoticeSeconds);
+        LogHeldRest(away);
         return false;
     }
 
-    private static bool PartnersAreHere(BivouacInteractionProvider camp)
+    private static bool PartnersAreHere(BivouacInteractionProvider camp, out string away)
     {
+        away = null;
         var network = _network?.Invoke();
         if (network == null) return true;
 
@@ -103,12 +108,42 @@ internal static class BivouacEntryGatePatch
             stillOut++;
             var fresh = BivouacEntryPolicy.PoseIsFresh(player.LastUpdateTime, now);
             var sameScene = SameScene(player.SceneName);
-            var inReach = fresh && sameScene && InReach(camp, player.X, player.Y, player.Z);
+            // Animation frames overwrite X/Y/Z with their capture root. The presence point
+            // is where the climber stands, the same point the clip range reads.
+            var standing = network.TryGetLinkPosition(player.Id, out var x, out var y, out var z);
+            var inReach = fresh && sameScene && standing && InReach(camp, x, y, z);
             if (BivouacEntryPolicy.IsAtThisCamp(player.State, fresh, sameScene, inReach))
+            {
                 atCamp++;
+                continue;
+            }
+
+            var reason = WhyAway(player, fresh, sameScene, standing, new Vector3(x, y, z));
+            away = away == null ? reason : away + "; " + reason;
         }
 
         return BivouacEntryPolicy.MayEnter(ropeTeamSession: true, stillOut, atCamp);
+    }
+
+    /// <summary>The first test a partner left outside fails, so a held rest can be read in the log.</summary>
+    private static string WhyAway(RemotePlayer player, bool fresh, bool sameScene, bool standing, Vector3 presence)
+    {
+        var who = "player " + player.Id;
+        if (player.State != PlayerState.InGame) return $"{who} is {player.State}";
+        if (!fresh) return $"{who} has no fresh pose";
+        if (!sameScene) return $"{who} is in scene '{player.SceneName}'";
+        if (!standing) return $"{who} has no presence point";
+        return LocalPlayerInterop.TryGetPose(out var local, out _)
+            ? $"{who} is outside the camp, {Vector3.Distance(local, presence):0.0} m from you"
+            : $"{who} is outside the camp";
+    }
+
+    /// <summary>Once per notice, because a player may press rest again and again.</summary>
+    private static void LogHeldRest(string away)
+    {
+        if (Time.unscaledTime < _nextHeldRestLogAt) return;
+        _nextHeldRestLogAt = Time.unscaledTime + NoticeSeconds;
+        ModLog.Info("[Bivouac] Rest held: " + away);
     }
 
     private static bool SameScene(string partnerScene)

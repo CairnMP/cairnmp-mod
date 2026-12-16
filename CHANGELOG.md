@@ -52,6 +52,14 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Rope Team: resting at a bivouac no longer keeps showing "Wait for your
+  partner." while every climber stands at the camp. With three or more climbers
+  the tent almost never opened.
+
 ## [2.9.0] — 2026-12-14 (beta)
 
 > The lobby protocol goes from 18 to **19**: every lobby member must update.
