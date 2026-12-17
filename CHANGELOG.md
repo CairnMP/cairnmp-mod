@@ -53,6 +53,12 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- The game no longer crashes to the desktop when the waterfall cutscene starts.
+
 ## [2.9.1] — 2026-12-16 (beta)
 
 ### Fixed
