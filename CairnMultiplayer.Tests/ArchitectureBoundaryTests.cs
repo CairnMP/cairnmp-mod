@@ -397,6 +397,18 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void TeleportStandsTheClimberWithCairnsOwnMove()
+    {
+        // Cairn's capsule move on its own returns without moving a walking climber, so /tp and
+        // /bring reported a teleport that never happened.
+        var teleport = ReadGameSource("World", "TeleportInterop.cs");
+
+        Assert.Contains("LocalPlacementInterop.TryMove(", MethodBody(teleport, "private static bool PlaceWalkingBody("), StringComparison.Ordinal);
+        Assert.DoesNotContain("TryTeleportAndMoveCapsuleFromSecurePosition", teleport, StringComparison.Ordinal);
+        Assert.DoesNotContain("transform.position =", teleport, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RopeTeamDefersSavesToCairn()
     {
         var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");

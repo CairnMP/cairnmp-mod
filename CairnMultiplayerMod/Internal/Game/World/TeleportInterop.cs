@@ -65,70 +65,30 @@ internal static unsafe class TeleportInterop
             return false;
         }
 
-        var go = LocalPlayerInterop.TryGetMCGameObject();
-        if (go == null)
-        {
-            refusedReason = "you are not in game";
-            return false;
-        }
-
         Roping.RopeInterop.DetachAllSegments();
 
         if (TryTeleportAcrossZones(position, yawDeg))
             return true;
 
-        if (PlaceWalkingBody(go, position, yawDeg)) return true;
+        if (PlaceWalkingBody(position, yawDeg, out var failure)) return true;
 
+        ModLog.Info($"[Teleport] Cairn refused the move: {failure}");
         refusedReason = "the walk did not take the move";
         return false;
     }
 
     /// <summary>
-    /// Moves the walking body and its capsule together. Writing the transform alone leaves
-    /// the capsule where the climber was standing, so the walk animation plays and the
-    /// body never steps. The transform write is only the fallback when the walker is gone.
+    /// Stands the climber on the spot with Cairn's own move, which also seats the walking
+    /// capsule. Cairn's capsule move on its own returns without moving a walking climber, and
+    /// a transform write leaves the capsule where the climber stood.
     /// </summary>
-    private static bool PlaceWalkingBody(GameObject body, Vector3 position, float yawDeg)
+    private static bool PlaceWalkingBody(Vector3 position, float yawDeg, out string failure)
     {
-        var walker = TryGetWalkingController();
-        if (walker == null)
-        {
-            ModLog.Debug("[Teleport] Capsule teleport unavailable. Wrote the transform.");
-            WriteTransform(body, position, yawDeg);
-            return true;
-        }
-
-        try
-        {
-            var forward = Quaternion.Euler(0f, yawDeg, 0f) * Vector3.forward;
-            walker.SetSecureTeleportInfo(position, forward);
-            walker.TryTeleportAndMoveCapsuleFromSecurePosition();
-            ModLog.Debug($"[Teleport] Teleported local MC to ({position.x:F1}, {position.y:F1}, {position.z:F1}) yaw={yawDeg:F0}");
-            return true;
-        }
-        catch (Exception exception)
-        {
-            ModLog.SuppressedException("teleport.capsule", exception);
+        if (LocalPlacementInterop.TryMove(position, yawDeg, climbing: false, currentlyClimbing: false, out failure) == null)
             return false;
-        }
-    }
 
-    private static WalkingPawnController TryGetWalkingController()
-    {
-        try { return PawnManager.Instance?.WalkingPawnController; }
-        catch (Exception exception)
-        {
-            ModLog.SuppressedException("teleport.resolve-walker", exception);
-            return null;
-        }
-    }
-
-    private static void WriteTransform(GameObject body, Vector3 position, float yawDeg)
-    {
-        var transform = body.transform;
-        transform.position = position;
-        var euler = transform.eulerAngles;
-        transform.eulerAngles = new Vector3(euler.x, yawDeg, euler.z);
+        ModLog.Debug($"[Teleport] Teleported local MC to ({position.x:F1}, {position.y:F1}, {position.z:F1}) yaw={yawDeg:F0}");
+        return true;
     }
 
     private static StreamingManager TryGetStreamingManager()
@@ -254,7 +214,7 @@ internal static unsafe class TeleportInterop
 
             if (dist > TeleportStableDistance)
             {
-                PlaceWalkingBody(go, _teleportTarget, _teleportYaw);
+                PlaceWalkingBody(_teleportTarget, _teleportYaw, out _);
                 _teleportStableSince = -1f;
                 return;
             }
