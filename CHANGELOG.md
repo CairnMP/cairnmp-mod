@@ -53,6 +53,12 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- `/tp` and `/bring` move the player again, or say why they could not.
+
 ## [2.9.1] — 2026-12-16 (beta)
 
 ### Fixed
