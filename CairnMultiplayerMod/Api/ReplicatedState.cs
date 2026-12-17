@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using CairnMultiplayerMod.Internal.Extensions;
 
 namespace CairnMultiplayer.Api;
@@ -7,9 +8,13 @@ namespace CairnMultiplayer.Api;
 /// <summary>A host-owned value automatically replayed to late joiners.</summary>
 public sealed class ReplicatedState<T> : IReplicatedStateHandle
 {
-    private readonly Dictionary<int, T> _values = new();
+    private const int GlobalScope = 0;
+
+    private readonly Dictionary<int, T> _playerValues = new();
     private readonly Dictionary<int, ulong> _revisions = new();
     private readonly Action<string> _reportFailure;
+    private bool _hasGlobalValue;
+    private T _globalValue;
 
     internal ReplicatedState(string extensionId, string stateId, PayloadCodec<T> codec, Action<string> reportFailure)
     {
@@ -17,6 +22,7 @@ public sealed class ReplicatedState<T> : IReplicatedStateHandle
         StateId = stateId;
         Codec = codec;
         _reportFailure = reportFailure;
+        PlayerValues = new ReadOnlyDictionary<int, T>(_playerValues);
     }
 
     internal string ExtensionId { get; }
@@ -25,10 +31,24 @@ public sealed class ReplicatedState<T> : IReplicatedStateHandle
 
     public event Action<ReplicatedStateChange<T>> Changed;
 
-    public bool TryGet(out T value) => TryGetForPlayer(0, out value);
+    /// <summary>Every player-scoped value, keyed by CairnMP player id. The global value is not in it.</summary>
+    public IReadOnlyDictionary<int, T> PlayerValues { get; }
+
+    public bool TryGet(out T value)
+    {
+        value = _globalValue;
+        return _hasGlobalValue;
+    }
 
     public bool TryGetForPlayer(int playerId, out T value)
-        => _values.TryGetValue(playerId, out value);
+        => playerId == GlobalScope ? TryGet(out value) : _playerValues.TryGetValue(playerId, out value);
+
+    /// <summary>The global value, or <paramref name="fallback"/> when the host has not set one.</summary>
+    public T Get(T fallback = default) => TryGet(out var value) ? value : fallback;
+
+    /// <summary>The player's value, or <paramref name="fallback"/> when the host has not set one.</summary>
+    public T GetForPlayer(int playerId, T fallback = default)
+        => TryGetForPlayer(playerId, out var value) ? value : fallback;
 
     byte[] IReplicatedStateHandle.SerializeObject(object value) => Codec.Serialize((T)value);
 
@@ -43,22 +63,30 @@ public sealed class ReplicatedState<T> : IReplicatedStateHandle
             return;
         _revisions[scopePlayerId] = revision;
 
-        T value = default;
-        if (removed)
-            _values.Remove(scopePlayerId);
-        else
-        {
-            value = Codec.Deserialize(payload ?? Array.Empty<byte>());
-            _values[scopePlayerId] = value;
-        }
-
+        T value = removed ? default : Codec.Deserialize(payload ?? Array.Empty<byte>());
+        Store(scopePlayerId, removed, value);
         NotifyChanged(new ReplicatedStateChange<T>(scopePlayerId, revision, removed, value));
     }
 
     void IReplicatedStateHandle.Reset()
     {
-        _values.Clear();
+        _hasGlobalValue = false;
+        _globalValue = default;
+        _playerValues.Clear();
         _revisions.Clear();
+    }
+
+    private void Store(int scopePlayerId, bool removed, T value)
+    {
+        if (scopePlayerId == GlobalScope)
+        {
+            _hasGlobalValue = !removed;
+            _globalValue = value;
+        }
+        else if (removed)
+            _playerValues.Remove(scopePlayerId);
+        else
+            _playerValues[scopePlayerId] = value;
     }
 
     private void NotifyChanged(ReplicatedStateChange<T> change)
@@ -67,7 +95,7 @@ public sealed class ReplicatedState<T> : IReplicatedStateHandle
         foreach (Action<ReplicatedStateChange<T>> subscriber in Changed.GetInvocationList())
         {
             try { subscriber(change); }
-            catch (Exception ex) { _reportFailure?.Invoke($"State subscriber failed: {ex.Message}"); }
+            catch (Exception ex) { _reportFailure?.Invoke($"State subscriber failed: {ex}"); }
         }
     }
 }

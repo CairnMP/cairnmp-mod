@@ -52,6 +52,36 @@ public readonly struct MultiplayerPlayer
     public bool IsHost { get; }
 }
 
+/// <summary>What a player is doing, as CairnMP last heard it. Values are stable.</summary>
+public enum PlayerActivity
+{
+    Unknown = 0,
+    InMenu = 1,
+    Loading = 2,
+    InGame = 3,
+    Bivouac = 4,
+}
+
+/// <summary>Where a player is and what they are doing, as CairnMP last heard it.</summary>
+public readonly struct PlayerPresence
+{
+    public PlayerPresence(int playerId, PlayerActivity activity, string sceneName)
+    {
+        PlayerId = playerId;
+        Activity = activity;
+        SceneName = sceneName ?? "";
+    }
+
+    public int PlayerId { get; }
+    public PlayerActivity Activity { get; }
+
+    /// <summary>
+    /// The gameplay scene CairnMP reports for this player, such as "2_Kami". It is the last
+    /// one CairnMP recognised, so it can lag behind a scene another mod loads itself.
+    /// </summary>
+    public string SceneName { get; }
+}
+
 /// <summary>Final authoritative outcome of a command request.</summary>
 public readonly struct CommandResult
 {

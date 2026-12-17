@@ -53,6 +53,31 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- Mod API: version 2 adds `Send` with a callback that runs on the game thread,
+  `IsSessionReady`, player lookup by ID, each player's activity and scene, and
+  `Get`, `GetForPlayer` and `PlayerValues` on replicated state. Mods built for
+  version 1 keep working.
+
+### Changed
+
+- A player who cannot join because of a mod now reads which mod is missing or
+  does not match, and which versions each side has.
+- Mod API: a version bound compares only the components it spells out, so a
+  maximum of `1.9` accepts every `1.9.x`.
+
+### Fixed
+
+- Another mod can no longer stop CairnMP from starting by registering one of its
+  reserved `cairnmp` IDs.
+- A player sending malformed requests can no longer switch off another mod's
+  multiplayer features for the whole lobby.
+- Mod API: a command sent before the host admits the player now answers at once
+  instead of timing out after 10 seconds.
+
 ## [2.9.1] — 2026-12-16 (beta)
 
 ### Fixed

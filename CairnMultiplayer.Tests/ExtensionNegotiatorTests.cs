@@ -17,7 +17,8 @@ public sealed class ExtensionNegotiatorTests
             System.Array.Empty<ExtensionManifestEntry>());
 
         Assert.False(result.Accepted);
-        Assert.Contains("missing on the client", result.Reason);
+        Assert.Equal("This lobby needs the mod 'com.example.required' (1.2.0). Install it, then join again.",
+            result.Reason);
     }
 
     [Fact]
@@ -63,7 +64,66 @@ public sealed class ExtensionNegotiatorTests
             new[] { Entry("com.example.client", "1.0.0", required: true) });
 
         Assert.False(result.Accepted);
-        Assert.Contains("missing on the host", result.Reason);
+        Assert.Equal("The host does not have the mod 'com.example.client', which your game requires.",
+            result.Reason);
+    }
+
+    [Fact]
+    public void RequiredIncompatibleExtensionNamesBothVersions()
+    {
+        var host = Entry("com.example.shared", "2.0.0", required: true, minimum: "2.0");
+        var client = Entry("com.example.shared", "1.5.0");
+
+        var result = ExtensionNegotiator.Negotiate(new[] { host }, new[] { client });
+
+        Assert.False(result.Accepted);
+        Assert.Equal("The mod 'com.example.shared' does not match: the host has 2.0.0, you have 1.5.0.",
+            result.Reason);
+    }
+
+    [Theory]
+    [InlineData("1.9.0", true)]
+    [InlineData("1.9.5", true)]
+    [InlineData("1.9", true)]
+    [InlineData("1.9.5.3", true)]
+    [InlineData("1.10.0", false)]
+    [InlineData("2.0", false)]
+    public void AMaximumBoundAcceptsEveryVersionItDoesNotSpellOut(string clientVersion, bool enabled)
+    {
+        var host = Entry("com.example.shared", "1.9.0", maximum: "1.9");
+        var client = Entry("com.example.shared", clientVersion);
+
+        var result = ExtensionNegotiator.Negotiate(new[] { host }, new[] { client });
+
+        Assert.True(result.Accepted);
+        Assert.Equal(enabled, result.EnabledExtensionIds.Count == 1);
+    }
+
+    [Theory]
+    [InlineData("1.2", true)]
+    [InlineData("1.2.0", true)]
+    [InlineData("1.2.0.0", true)]
+    [InlineData("1.1.9", false)]
+    public void AMinimumBoundReadsMissingComponentsAsZero(string clientVersion, bool enabled)
+    {
+        var host = Entry("com.example.shared", "1.4.0", minimum: "1.2");
+        var client = Entry("com.example.shared", clientVersion);
+
+        var result = ExtensionNegotiator.Negotiate(new[] { host }, new[] { client });
+
+        Assert.True(result.Accepted);
+        Assert.Equal(enabled, result.EnabledExtensionIds.Count == 1);
+    }
+
+    [Fact]
+    public void AShortPeerVersionMeetsAFullBound()
+    {
+        var host = Entry("com.example.shared", "1.9", minimum: "1.0.0", maximum: "1.9.0");
+        var client = Entry("com.example.shared", "1.9.0", minimum: "1.9.0", maximum: "1.9.0");
+
+        var result = ExtensionNegotiator.Negotiate(new[] { host }, new[] { client });
+
+        Assert.Equal(new[] { "com.example.shared" }, result.EnabledExtensionIds);
     }
 
     [Fact]

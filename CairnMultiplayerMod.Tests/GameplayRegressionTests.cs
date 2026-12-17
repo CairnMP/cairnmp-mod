@@ -1309,6 +1309,7 @@ public sealed class GameplayRegressionTests
         /// <summary>Every command a client sent to the host, by command id.</summary>
         internal readonly List<string> Commands = new();
         public bool IsConnected => true;
+        public bool IsSessionReady => true;
         public bool IsHost { get; }
         public int LocalPlayerId => 1;
         public MultiplayerPlayer LocalPlayer => new(1, "Host", true, IsHost);
@@ -1316,6 +1317,25 @@ public sealed class GameplayRegressionTests
         internal readonly List<MultiplayerPlayer> Others = new();
         public IReadOnlyList<MultiplayerPlayer> Players
             => new[] { LocalPlayer, new MultiplayerPlayer(2, "Guest", false, !IsHost) }.Concat(Others).ToArray();
+
+        public bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        {
+            foreach (var candidate in Players)
+            {
+                if (candidate.Id != playerId) continue;
+                player = candidate;
+                return true;
+            }
+            player = default;
+            return false;
+        }
+
+        public bool TryGetPresence(int playerId, out PlayerPresence presence)
+        {
+            presence = default;
+            return false;
+        }
+
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) => Commands.Add(command.CommandId);
         public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result) { }

@@ -8,14 +8,29 @@ namespace CairnMultiplayer.Api;
 public static class MultiplayerApi
 {
     /// <summary>Version of this public C# contract, independent from the network protocol.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     internal static ExtensionRuntime Runtime { get; } = new();
 
     public static bool IsConnected => Runtime.IsConnected;
+
+    /// <summary>
+    /// The host has admitted the local player: commands now reach it. Becomes true just before
+    /// <see cref="SessionReady"/> and false when the session ends.
+    /// </summary>
+    public static bool IsSessionReady => Runtime.IsSessionReady;
+
     public static bool IsHost => Runtime.IsHost;
     public static MultiplayerPlayer LocalPlayer => Runtime.LocalPlayer;
     public static IReadOnlyList<MultiplayerPlayer> Players => Runtime.Players;
+
+    /// <summary>Finds a player of the current session by CairnMP player id.</summary>
+    public static bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        => Runtime.TryGetPlayer(playerId, out player);
+
+    /// <summary>Reads where a player of the current session is and what they are doing.</summary>
+    public static bool TryGetPresence(int playerId, out PlayerPresence presence)
+        => Runtime.TryGetPresence(playerId, out presence);
 
     public static event Action SessionReady
     {

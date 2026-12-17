@@ -226,6 +226,172 @@ public sealed class ExtensionTransactionTests
         Assert.Equal("new-session", phase);
     }
 
+    [Theory]
+    [InlineData("cairnmp")]
+    [InlineData("cairnmp.core")]
+    [InlineData("cairnmp.anything")]
+    [InlineData("cairnmp-core")]
+    public void AnotherModCannotTakeAnIdReservedForCairnMP(string id)
+    {
+        var runtime = new ExtensionRuntime();
+
+        var error = Assert.Throws<ArgumentException>(
+            () => runtime.Register(new ExtensionRegistration(id, new Version(1, 0, 0))));
+
+        Assert.Contains("reserved", error.Message);
+    }
+
+    [Fact]
+    public void CairnMPStillRegistersItsOwnReservedId()
+    {
+        var runtime = new ExtensionRuntime();
+        runtime.Register(new ExtensionRegistration("cairnmpfans.chat", new Version(1, 0, 0)));
+
+        var core = runtime.RegisterPrivileged(new ExtensionRegistration("cairnmp.core", new Version(2, 9, 1)));
+
+        Assert.Equal("cairnmp.core", core.Id);
+    }
+
+    [Fact]
+    public void MalformedRequestsAreRejectedWithoutSwitchingTheExtensionOff()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.malformed", new Version(1, 0, 0)));
+        var calls = 0;
+        var command = extension.RegisterCommand<int>("add", _ => calls++);
+        runtime.Attach(bridge);
+        var garbage = Packet(command, 0);
+        garbage.Payload = "not json"u8.ToArray();
+
+        for (int i = 0; i < 5; i++)
+        {
+            var rejected = runtime.ExecuteHostCommand(2, garbage);
+            Assert.Equal(CommandStatus.Rejected, rejected.Status);
+            Assert.Equal("Malformed request.", rejected.Reason);
+        }
+        var valid = runtime.ExecuteHostCommand(2, Packet(command, 1));
+
+        Assert.True(valid.Committed);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void ANullRequestNeverReachesTheHandler()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.nullable", new Version(1, 0, 0)));
+        var calls = 0;
+        var command = extension.RegisterCommand<Move>("move", _ => calls++);
+        runtime.Attach(bridge);
+        var packet = Packet(command, new Move { Steps = 1 });
+        packet.Payload = "null"u8.ToArray();
+
+        var result = runtime.ExecuteHostCommand(2, packet);
+
+        Assert.Equal(CommandStatus.Rejected, result.Status);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public void OnTheHostSendAnswersBeforeItReturns()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.hostsend", new Version(1, 0, 0)));
+        var command = extension.RegisterCommand<int>("add", _ => { });
+        runtime.Attach(bridge);
+        CommandResult? answer = null;
+
+        command.Send(1, result => answer = result);
+
+        Assert.True(answer?.Committed);
+    }
+
+    [Fact]
+    public void OnAClientSendAnswersOnTheGameLoopOnceTheHostReplies()
+    {
+        var runtime = new ExtensionRuntime();
+        var bridge = new FakeBridge(isHost: false);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.clientsend", new Version(1, 0, 0)));
+        var command = extension.RegisterCommand<int>("add", _ => { });
+        runtime.Attach(bridge);
+        CommandResult? answer = null;
+
+        command.Send(1, result => answer = result);
+        runtime.Tick();
+        Assert.Null(answer);
+
+        runtime.CompleteCommand(new ServerExtensionCommandResult
+        {
+            RequestId = Assert.Single(bridge.SentCommands).RequestId,
+            Status = ExtensionCommandStatus.Committed,
+        });
+        Assert.Null(answer);
+        runtime.Tick();
+
+        Assert.True(answer?.Committed);
+    }
+
+    [Fact]
+    public void CommandsSentBeforeAdmissionAreUnavailableAtOnce()
+    {
+        var runtime = new ExtensionRuntime();
+        var bridge = new FakeBridge(isHost: false) { IsSessionReady = false };
+        var extension = runtime.Register(new ExtensionRegistration("com.example.early", new Version(1, 0, 0)));
+        var command = extension.RegisterCommand<int>("add", _ => { });
+        runtime.Attach(bridge);
+        CommandResult? answer = null;
+
+        command.Send(1, result => answer = result);
+
+        Assert.Equal(CommandStatus.Unavailable, answer?.Status);
+        Assert.Empty(bridge.SentCommands);
+    }
+
+    [Fact]
+    public void StateHelpersReadGlobalAndPerPlayerValuesApart()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.board", new Version(1, 0, 0)));
+        var best = extension.RegisterState<int>("best");
+        runtime.Attach(bridge);
+
+        Assert.Equal(-1, best.Get(-1));
+        extension.Commit(context =>
+        {
+            context.Set(best, 30);
+            context.SetForPlayer(best, 1, 42);
+            context.SetForPlayer(best, 2, 57);
+        });
+        extension.Commit(context => context.RemoveForPlayer(best, 1));
+
+        Assert.Equal(30, best.Get());
+        Assert.Equal(57, best.GetForPlayer(2));
+        Assert.Equal(0, best.GetForPlayer(1));
+        Assert.Equal(new[] { 2 }, best.PlayerValues.Keys);
+    }
+
+    [Fact]
+    public void PlayersAndPresenceComeFromTheSession()
+    {
+        var runtime = HostRuntime(out var bridge);
+        bridge.Presences[1] = new PlayerPresence(1, PlayerActivity.InGame, "2_Kami");
+
+        Assert.False(runtime.TryGetPlayer(1, out _));
+        runtime.Attach(bridge);
+
+        Assert.True(runtime.TryGetPlayer(1, out var host));
+        Assert.Equal("Host", host.Name);
+        Assert.False(runtime.TryGetPlayer(7, out _));
+        Assert.True(runtime.TryGetPresence(1, out var presence));
+        Assert.Equal(PlayerActivity.InGame, presence.Activity);
+        Assert.Equal("2_Kami", presence.SceneName);
+    }
+
+    private sealed class Move
+    {
+        public int Steps { get; set; }
+    }
+
     private static ExtensionRuntime HostRuntime(out FakeBridge bridge)
     {
         var runtime = new ExtensionRuntime();
@@ -247,15 +413,33 @@ public sealed class ExtensionTransactionTests
         private readonly bool _isHost;
         internal FakeBridge(bool isHost = true) => _isHost = isHost;
         public bool IsConnected => true;
+        public bool IsSessionReady { get; set; } = true;
         public bool IsHost => _isHost;
         public int LocalPlayerId => 1;
         public MultiplayerPlayer LocalPlayer => new(1, "Host", isLocal: true, isHost: true);
         public IReadOnlyList<MultiplayerPlayer> Players => new[] { LocalPlayer };
         public List<ServerExtensionEvent> Events { get; } = new();
         public List<ServerExtensionState> States { get; } = new();
+        public List<ClientExtensionCommand> SentCommands { get; } = new();
+        public Dictionary<int, PlayerPresence> Presences { get; } = new();
+
+        public bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        {
+            foreach (var candidate in Players)
+            {
+                if (candidate.Id != playerId) continue;
+                player = candidate;
+                return true;
+            }
+            player = default;
+            return false;
+        }
+
+        public bool TryGetPresence(int playerId, out PlayerPresence presence)
+            => Presences.TryGetValue(playerId, out presence);
 
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
-        public void SendCommand(ClientExtensionCommand command) { }
+        public void SendCommand(ClientExtensionCommand command) => SentCommands.Add(command);
         public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result) { }
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId) => Events.Add(multiplayerEvent);
         public void BroadcastState(ServerExtensionState state, string extensionId) => States.Add(state);

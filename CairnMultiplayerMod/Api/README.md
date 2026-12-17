@@ -7,8 +7,9 @@ player joins, routes every command to the host, and replicates what the host
 commits.
 
 > [!NOTE]
-> The public API version is `MultiplayerApi.Version == 1`. It is independent of
-> both the CairnMP release version and the wire protocol version.
+> The public API version is `MultiplayerApi.Version == 2`. It is independent of
+> both the CairnMP release version and the wire protocol version. Version 2 only
+> adds members: a mod built against version 1 keeps working.
 
 To start a new mod, clone the
 [cairnmp-mod-example](https://github.com/CairnMP/cairnmp-mod-example)
@@ -29,6 +30,7 @@ a shorter, single-file version.
 - [Serialize payloads](#serialize-payloads)
 - [Observe sessions and players](#observe-sessions-and-players)
 - [Safety defaults](#safety-defaults)
+- [Live alongside CairnMP](#live-alongside-cairnmp)
 - [Checklist before you publish](#checklist-before-you-publish)
 
 ## Reference CairnMP
@@ -105,12 +107,16 @@ var extension = MultiplayerApi.RegisterExtension(new ExtensionRegistration(
 
 - the ID is not 3 to 64 lowercase ASCII characters, starting with a letter or a
   digit and using only letters, digits, `.`, `-` and `_`;
+- the ID is `cairnmp`, or starts with `cairnmp` and a separator (`cairnmp.core`,
+  `cairnmp-chat`): those are reserved for CairnMP itself;
 - `Version` is missing, or `MinimumPeerVersion` is greater than
   `MaximumPeerVersion`;
 - the player is already in a lobby;
-- the same ID is already registered.
+- the same ID is already registered, by your mod or another one.
 
-Use a reverse-domain ID you own. `cairnmp.*` IDs are taken by CairnMP itself.
+Use a reverse-domain ID you own, such as `com.yourname.yourmod`. If you started
+from an example, rename its ID: two mods that keep `com.example.team-cheers`
+cannot both load.
 
 ### Compatibility
 
@@ -119,6 +125,10 @@ Each side's range must accept the other side's version: the host's
 `MinimumPeerVersion`/`MaximumPeerVersion` must accept the client's `Version`,
 and the client's range must accept the host's. An empty bound accepts any
 version.
+
+A bound compares only the components you write. `MaximumPeerVersion = new
+Version(1, 9)` accepts every `1.9.x`, and `MinimumPeerVersion = new Version(1, 2)`
+accepts `1.2.0` and later. A missing component of a peer's version counts as `0`.
 
 | Case | `Optional` | `Required` |
 | --- | --- | --- |
@@ -174,25 +184,34 @@ var addScore = extension.RegisterCommand<int>("add-score", context =>
 `context.Sender` is the player who sent the command; a client cannot claim to
 be someone else. `context.Request` comes from that player's machine: treat it
 as untrusted, check every value, and call `Reject` rather than throwing.
+`context.Request` is never `null`: CairnMP rejects a request that does not
+decode, or decodes to `null`, before your handler runs.
 
-`SendAsync` returns the host's decision:
+`Send` delivers the host's decision to a callback, on the game thread:
 
 ```csharp
-Task<CommandResult> pending = addScore.SendAsync(2);
+addScore.Send(2, result =>
+{
+    if (!result.Committed)
+        LoggerInstance.Warning($"Score refused: {result.Reason}");
+});
 ```
+
+Use `Send(request)` without a callback when you do not need the answer: CairnMP
+logs a command that does not commit.
 
 | `CommandStatus` | Meaning |
 | --- | --- |
 | `Committed` | The host accepted the command and published its effects. |
-| `Rejected` | The handler called `Reject`, or CairnMP refused the command: unknown command, extension off for that player, payload too large, rate limit reached. `Reason` says which. |
-| `Failed` | The payload could not be serialized or deserialized, or the handler threw. |
+| `Rejected` | The handler called `Reject`, or CairnMP refused the command: unknown command, extension off for that player, payload too large, malformed request, rate limit reached. `Reason` says which. |
+| `Failed` | The request could not be serialized, or the handler threw. |
 | `TimedOut` | The host did not answer within 10 seconds. |
-| `Unavailable` | Not in a session, the session ended while waiting, or the extension was disabled for the session. |
+| `Unavailable` | Not in a session, the host has not admitted this player yet, the session ended while waiting, or the extension was disabled for the session. |
 
-When the local player is the host, `SendAsync` runs the handler immediately
-and returns a completed task. On a client, the task completes when the host's
-answer arrives. Read [Stay on the game thread](#stay-on-the-game-thread)
-before you await it.
+When the local player is the host, `Send` runs the handler and calls your
+callback before it returns. On a client, the callback runs once the host's
+answer arrives. `SendAsync` returns the same answer as a task; read
+[Stay on the game thread](#stay-on-the-game-thread) before you await it.
 
 The host can also commit an update on its own initiative, for example to reset
 a value when its session starts:
@@ -224,8 +243,11 @@ score.Changed += change =>
   `0` for global state.
 - Player-scoped state is removed automatically, with a `Changed` notification,
   when that player leaves.
-- Every peer reads its latest copy with `TryGet` or `TryGetForPlayer`.
-  Updates arrive in order; a stale revision is ignored.
+- Every peer reads its latest copy with `TryGet` or `TryGetForPlayer`, or with
+  `Get(fallback)` and `GetForPlayer(playerId, fallback)` when a default value
+  will do. `PlayerValues` holds every player-scoped value by player ID, which
+  is handy for a lobby leaderboard. Updates arrive in order; a stale revision is
+  ignored.
 - When the session ends, every copy is cleared without a `Changed`
   notification. Subscribe to `MultiplayerApi.SessionEnded` to reset your own
   view.
@@ -277,7 +299,10 @@ the committed state.
 ### The circuit breaker
 
 Each exception from a handler, a `Commit` callback, an `AfterCommit` action, or
-a payload that fails to deserialize counts as one failure for your extension.
+a state or event from the host that fails to deserialize counts as one failure
+for your extension. A malformed request from a client does not count: it is
+rejected, so one modified client cannot switch your extension off for the
+whole lobby.
 A successful command resets the count. After three failures in a row, CairnMP
 disables your extension on that peer for the rest of the session, and
 `MultiplayerApi.ExtensionDisabled` fires there with your extension ID and a
@@ -286,7 +311,8 @@ client ignores the extension's state and events. Exceptions thrown by your own
 `Changed` and `Received` subscribers are logged but do not count.
 
 Validate input and `Reject` it instead of throwing, so one bad request cannot
-switch your extension off for everyone.
+switch your extension off for everyone. CairnMP logs every failure with its
+stack trace under `[Extensions:<your id>]` in `MelonLoader/Latest.log`.
 
 ## Stay on the game thread
 
@@ -294,10 +320,11 @@ CairnMP calls command handlers, `Changed`, `Received` and the
 `MultiplayerApi` session events on the game thread. You may touch Cairn and
 Unity objects there.
 
-An `await` on `SendAsync` is different. MelonLoader does not provide a Unity
-`SynchronizationContext`, so the code after `await` can resume on a worker
-thread. Touching a Unity object there can crash the game natively. Keep the
-task and read it from your `OnUpdate` instead:
+The callback of `Send` runs on the game thread too. An `await` on `SendAsync`
+is different. MelonLoader does not provide a Unity `SynchronizationContext`, so
+the code after `await` can resume on a worker thread. Touching a Unity object
+there can crash the game natively. Prefer `Send` with a callback. If you need
+the task, keep it and read it from your `OnUpdate`:
 
 ```csharp
 private Task<CommandResult> _pending;
@@ -333,6 +360,7 @@ var command = extension.RegisterCommand("custom", Handle, codec);
 a value, or throws when the bytes are invalid. A deserialized payload can still
 hold any value: a missing JSON property becomes its default, and a modified
 client can send numbers far out of range. Check values in the handler.
+Public fields are not serialized by the default JSON codec: use properties.
 
 > [!IMPORTANT]
 > Every serialized payload, command, state or event, is limited to **48 KiB**.
@@ -344,7 +372,10 @@ client can send numbers far out of range. Check values in the handler.
 | Member | Purpose |
 | --- | --- |
 | `IsConnected`, `IsHost` | Whether the local player is in a session, and whether they host it. |
+| `IsSessionReady` | The host has admitted the local player: commands now reach it. |
 | `LocalPlayer`, `Players` | The local player and the current roster. |
+| `TryGetPlayer(id, out player)` | One player of the roster, by ID. |
+| `TryGetPresence(id, out presence)` | What that player is doing (`InMenu`, `Loading`, `InGame`, `Bivouac`, or `Unknown`) and their scene. |
 | `SessionReady` | The local player is in a session and the API can be used. |
 | `SessionEnded` | The session is over; pending commands completed as `Unavailable` and state was cleared. |
 | `PlayerJoined`, `PlayerLeft` | Roster changes. |
@@ -352,6 +383,14 @@ client can send numbers far out of range. Check values in the handler.
 
 `MultiplayerPlayer.Id` is a CairnMP player ID, valid for the current session
 only. It is not a Steam ID; CairnMP never exposes Steam IDs to extensions.
+
+`SessionReady` fires once per session. If your mod subscribes late, check
+`IsSessionReady` first.
+
+`PlayerPresence.SceneName` is the gameplay scene CairnMP reports for that
+player, such as `2_Kami`. It is the last scene CairnMP recognised as gameplay,
+so it can lag behind a scene your mod loads itself. To tell players apart by
+your own mode or level, keep that in player-scoped state.
 
 ## Safety defaults
 
@@ -364,12 +403,49 @@ only. It is not a Steam ID; CairnMP never exposes Steam IDs to extensions.
 - Exceptions in your code are isolated from CairnMP and from other extensions.
 - Steam IDs, peers, packet writers and transport objects are not exposed.
 
+## Live alongside CairnMP
+
+CairnMP patches Cairn too. These points keep two mods from fighting over the
+same game objects.
+
+- **Harmony.** Every CairnMP patch is listed, with its uninstall path, in
+  [`Internal/Game/GamePatchRegistry.cs`](../Internal/Game/GamePatchRegistry.cs).
+  Some prefixes skip Cairn's method. Those a climbing, editor or menu mod is
+  most likely to meet:
+  - every climber's walking and reaching methods on `WalkingPawnController`
+    and `ClimbingV2PawnController`, while the local climber braces to hold a
+    falling Rope Team partner;
+  - `PauseMenu` and the `TimeManager` pause requests, while Cairn's pause menu
+    is open during a session, so the game keeps running for everyone;
+  - the revive prompt of `NetplayRemotePlayerInteractionProvider`, always:
+    CairnMP's remote climbers use Cairn's netplay climber.
+
+  `MainMenuModeSelectElement.GetButtons` gets a postfix that adds the
+  Multiplayer button after Story. A postfix on the same methods is the safest
+  choice. If your mod must skip one of them too, test it in a session.
+- **Main menu.** Add your button the way CairnMP does: a postfix on
+  `MainMenuModeSelectElement.GetButtons` that appends to the result. Do not
+  rely on button positions: CairnMP inserts its own. While the Multiplayer
+  panel is open, CairnMP hides the mode-select container, your button included.
+- **Climbers.** CairnMP's remote climbers are named `MP_Ghost_<id>_<name>` and
+  carry a capsule collider. Skip them in your raycasts and object searches. The
+  local player is always `PawnManager.Instance.MCGameObject`.
+- **Input.** CairnMP sets `InputManager.disabledInputs` while its chat is open
+  or the controller's `View/Share` modifier is held, and restores it afterwards.
+  `F10` releases it outright.
+- **Keys.** CairnMP's keyboard shortcuts are listed in
+  [`Internal/Game/ShortcutGuide.cs`](../Internal/Game/ShortcutGuide.cs). `F5`,
+  `F6` and the push-to-talk key are configurable. During a session, a left click
+  in a free camera such as the eagle view places a ping. Give your own actions
+  configurable keys.
+
 ## Checklist before you publish
 
-- [ ] The extension ID is yours, and the version range matches what you tested.
+- [ ] The extension ID is yours (not an example's), and the version range
+      matches what you tested.
 - [ ] Every command handler checks its request and rejects bad values.
-- [ ] Game changes happen in `AfterCommit`, `Changed` or `Received`, never
-      after an `await`.
+- [ ] Game changes happen in `AfterCommit`, `Changed`, `Received` or a `Send`
+      callback, never after an `await`.
 - [ ] Late joiners get what they need from state, not from events.
 - [ ] Your mod loads and plays solo without CairnMP, or declares it as a
       required dependency.

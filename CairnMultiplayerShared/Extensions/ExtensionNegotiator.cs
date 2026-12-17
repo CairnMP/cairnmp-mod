@@ -48,7 +48,7 @@ public static class ExtensionNegotiator
             {
                 if (hostEntry.Required)
                     return ExtensionNegotiationResult.Reject(
-                        $"Required extension '{pair.Key}' is missing on the client.");
+                        $"This lobby needs the mod '{pair.Key}' ({hostEntry.Version}). Install it, then join again.");
                 continue;
             }
 
@@ -67,7 +67,7 @@ public static class ExtensionNegotiator
             if (pair.Value.Required && !host.ContainsKey(pair.Key))
             {
                 return ExtensionNegotiationResult.Reject(
-                    $"Client-required extension '{pair.Key}' is missing on the host.");
+                    $"The host does not have the mod '{pair.Key}', which your game requires.");
             }
         }
 
@@ -144,7 +144,7 @@ public static class ExtensionNegotiator
 
         if (!Accepts(host, clientVersion) || !Accepts(client, hostVersion))
         {
-            reason = $"Extension '{host.Id}' is incompatible: host {host.Version}, client {client.Version}.";
+            reason = $"The mod '{host.Id}' does not match: the host has {host.Version}, you have {client.Version}.";
             return false;
         }
 
@@ -156,8 +156,25 @@ public static class ExtensionNegotiator
     {
         TryParseBound(consumer.MinimumPeerVersion, out var minimum);
         TryParseBound(consumer.MaximumPeerVersion, out var maximum);
-        return (minimum == null || peerVersion >= minimum) &&
-               (maximum == null || peerVersion <= maximum);
+        return (minimum == null || CompareToBound(peerVersion, minimum) >= 0) &&
+               (maximum == null || CompareToBound(peerVersion, maximum) <= 0);
+    }
+
+    /// <summary>
+    /// Compares only the components the bound spells out, reading a missing component of the
+    /// peer as 0. A maximum of "1.9" thus accepts every 1.9.x, and a minimum of "1.2" is 1.2.0.
+    /// System.Version alone would rank 1.9.0 above 1.9 and reject it.
+    /// </summary>
+    private static int CompareToBound(Version peer, Version bound)
+    {
+        int[] peerParts = { peer.Major, peer.Minor, peer.Build, peer.Revision };
+        int[] boundParts = { bound.Major, bound.Minor, bound.Build, bound.Revision };
+        for (int i = 0; i < boundParts.Length && boundParts[i] >= 0; i++)
+        {
+            int comparison = Math.Max(peerParts[i], 0).CompareTo(boundParts[i]);
+            if (comparison != 0) return comparison;
+        }
+        return 0;
     }
 
     private static bool TryParseBound(string value, out Version? version)

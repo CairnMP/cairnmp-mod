@@ -13,10 +13,14 @@ namespace CairnMultiplayerMod.Internal.Extensions;
 internal interface IExtensionNetworkBridge
 {
     bool IsConnected { get; }
+    /// <summary>The local player has been admitted: the host now routes their commands.</summary>
+    bool IsSessionReady { get; }
     bool IsHost { get; }
     int LocalPlayerId { get; }
     MultiplayerPlayer LocalPlayer { get; }
     IReadOnlyList<MultiplayerPlayer> Players { get; }
+    bool TryGetPlayer(int playerId, out MultiplayerPlayer player);
+    bool TryGetPresence(int playerId, out PlayerPresence presence);
     bool IsExtensionEnabled(string extensionId, int playerId);
     void SendCommand(ClientExtensionCommand command);
     void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result);
@@ -32,6 +36,7 @@ internal sealed class ExtensionRuntime
     private static readonly TimeSpan CommandRateWindow = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(10);
     private const int CircuitBreakerFailureThreshold = 3;
+    private const string ReservedIdPrefix = "cairnmp";
 
     private readonly Dictionary<string, ExtensionDefinition> _extensions = new(StringComparer.Ordinal);
     private readonly Dictionary<(string extensionId, string commandId), ICommandHandler> _commands = new();
@@ -80,10 +85,23 @@ internal sealed class ExtensionRuntime
     }
 
     internal bool IsConnected => _bridge?.IsConnected == true;
+    internal bool IsSessionReady => _bridge?.IsSessionReady == true;
     internal bool IsHost => _bridge?.IsHost == true;
     internal int LocalPlayerId => _bridge?.LocalPlayerId ?? default;
     internal MultiplayerPlayer LocalPlayer => _bridge?.LocalPlayer ?? default;
     internal IReadOnlyList<MultiplayerPlayer> Players => _bridge?.Players ?? Array.Empty<MultiplayerPlayer>();
+
+    internal bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+    {
+        player = default;
+        return _bridge?.TryGetPlayer(playerId, out player) == true;
+    }
+
+    internal bool TryGetPresence(int playerId, out PlayerPresence presence)
+    {
+        presence = default;
+        return _bridge?.TryGetPresence(playerId, out presence) == true;
+    }
 
     internal event Action SessionReady;
     internal event Action SessionEnded;
@@ -92,10 +110,19 @@ internal sealed class ExtensionRuntime
     internal event Action<string, string> ExtensionDisabled;
 
     internal MultiplayerExtension Register(ExtensionRegistration registration)
+        => RegisterCore(registration, allowReservedId: false);
+
+    private MultiplayerExtension RegisterCore(ExtensionRegistration registration, bool allowReservedId)
     {
         if (registration == null) throw new ArgumentNullException(nameof(registration));
         if (!ExtensionNegotiator.IsValidExtensionId(registration.Id))
-            throw new ArgumentException("Extension id must be 3-64 lowercase ASCII characters using letters, digits, '.', '-' or '_'.", nameof(registration));
+            throw new ArgumentException(
+                $"Extension id '{registration.Id}' is invalid: use 3-64 lowercase ASCII characters, starting with a letter or a digit, then letters, digits, '.', '-' or '_'.",
+                nameof(registration));
+        if (!allowReservedId && IsReservedId(registration.Id))
+            throw new ArgumentException(
+                $"Extension id '{registration.Id}' is reserved for CairnMP itself. Use a reverse-domain id you own, such as 'com.yourname.yourmod'.",
+                nameof(registration));
         if (registration.Version == null)
             throw new ArgumentException("Extension version is required.", nameof(registration));
         if (registration.MinimumPeerVersion != null && registration.MaximumPeerVersion != null &&
@@ -104,7 +131,8 @@ internal sealed class ExtensionRuntime
         if (IsConnected)
             throw new InvalidOperationException("Extensions must be registered before joining or hosting a lobby.");
         if (_extensions.ContainsKey(registration.Id))
-            throw new InvalidOperationException($"Extension '{registration.Id}' is already registered.");
+            throw new InvalidOperationException(
+                $"Extension '{registration.Id}' is already registered. Each mod needs its own id: if you started from an example, rename its id.");
 
         var definition = new ExtensionDefinition(new ExtensionManifestEntry
         {
@@ -126,7 +154,7 @@ internal sealed class ExtensionRuntime
     /// </summary>
     internal MultiplayerExtension RegisterPrivileged(ExtensionRegistration registration)
     {
-        var extension = Register(registration);
+        var extension = RegisterCore(registration, allowReservedId: true);
         _privilegedExtensions.Add(extension.Id);
         return extension;
     }
@@ -134,10 +162,15 @@ internal sealed class ExtensionRuntime
     private bool IsPrivileged(string extensionId)
         => extensionId != null && _privilegedExtensions.Contains(extensionId);
 
+    // "cairnmp" itself, and "cairnmp" followed by a separator: "cairnmp.core", "cairnmp-x"...
+    private static bool IsReservedId(string id)
+        => id.StartsWith(ReservedIdPrefix, StringComparison.Ordinal) &&
+           (id.Length == ReservedIdPrefix.Length || !char.IsLetterOrDigit(id[ReservedIdPrefix.Length]));
+
     internal MultiplayerCommand<T> RegisterCommand<T>(MultiplayerExtension extension, string commandId,
         Action<HostCommandContext<T>> handler, PayloadCodec<T> codec)
     {
-        ValidateContract(extension, commandId, handler, codec);
+        ValidateContract(extension, "command", commandId, handler, codec);
         var key = (extension.Id, commandId);
         if (_commands.ContainsKey(key)) throw DuplicateContract("command", extension.Id, commandId);
         var command = new MultiplayerCommand<T>(this, extension.Id, commandId, codec);
@@ -147,7 +180,7 @@ internal sealed class ExtensionRuntime
 
     internal ReplicatedState<T> RegisterState<T>(MultiplayerExtension extension, string stateId, PayloadCodec<T> codec)
     {
-        ValidateContract(extension, stateId, codec);
+        ValidateContract(extension, "state", stateId, codec);
         var key = (extension.Id, stateId);
         if (_states.ContainsKey(key)) throw DuplicateContract("state", extension.Id, stateId);
         var state = new ReplicatedState<T>(extension.Id, stateId, codec,
@@ -158,7 +191,7 @@ internal sealed class ExtensionRuntime
 
     internal MultiplayerEvent<T> RegisterEvent<T>(MultiplayerExtension extension, string eventId, PayloadCodec<T> codec)
     {
-        ValidateContract(extension, eventId, codec);
+        ValidateContract(extension, "event", eventId, codec);
         var key = (extension.Id, eventId);
         if (_events.ContainsKey(key)) throw DuplicateContract("event", extension.Id, eventId);
         var multiplayerEvent = new MultiplayerEvent<T>(extension.Id, eventId, codec,
@@ -172,6 +205,10 @@ internal sealed class ExtensionRuntime
     {
         if (!IsConnected)
             return Task.FromResult(new CommandResult(0, CommandStatus.Unavailable, "Not connected to a CairnMP session."));
+        // Until the host admits this player it drops their commands: answer now rather than
+        // let the caller wait for the timeout.
+        if (!IsSessionReady)
+            return Task.FromResult(new CommandResult(0, CommandStatus.Unavailable, "The session is not ready yet."));
 
         byte[] payload;
         try { payload = command.Codec.Serialize(request) ?? Array.Empty<byte>(); }
@@ -211,6 +248,40 @@ internal sealed class ExtensionRuntime
         return completion.Task;
     }
 
+    /// <summary>
+    /// Sends a command and hands its result to <paramref name="onResult"/> on the game thread.
+    /// Never throws. Without a callback, a command that does not commit is logged instead.
+    /// </summary>
+    internal void SendCommand<T>(MultiplayerCommand<T> command, T request, Action<CommandResult> onResult)
+    {
+        Task<CommandResult> pending;
+        try { pending = SendCommandAsync(command, request, CancellationToken.None); }
+        catch (Exception ex)
+        {
+            pending = Task.FromResult(new CommandResult(0, CommandStatus.Failed, $"Could not send command: {ex.Message}"));
+        }
+        ObserveCompletion(pending, task => DeliverCommandResult(command, task.Result, onResult));
+    }
+
+    private void DeliverCommandResult<T>(MultiplayerCommand<T> command, CommandResult result,
+        Action<CommandResult> onResult)
+    {
+        if (onResult == null)
+        {
+            if (!result.Committed)
+                _bridge?.ReportExtensionFailure(command.ExtensionId,
+                    $"Command '{command.CommandId}' not committed ({result.Status}): {result.Reason}");
+            return;
+        }
+
+        try { onResult(result); }
+        catch (Exception ex)
+        {
+            _bridge?.ReportExtensionFailure(command.ExtensionId,
+                $"Result callback of command '{command.CommandId}' failed: {ex}");
+        }
+    }
+
     internal CommandResult ExecuteHostCommand(int sourcePlayerId, ClientExtensionCommand packet)
     {
         if (!IsHost)
@@ -230,7 +301,15 @@ internal sealed class ExtensionRuntime
         var transaction = new ExtensionTransaction(packet.ExtensionId, sourcePlayerId);
         try
         {
-            handler.Invoke(FindPlayer(sourcePlayerId), packet.Payload ?? Array.Empty<byte>(), transaction);
+            if (!handler.TryInvoke(FindPlayer(sourcePlayerId), packet.Payload ?? Array.Empty<byte>(), transaction,
+                    out var malformedReason))
+            {
+                // A modified or outdated client can send anything: refusing its request must not
+                // count against the extension, or three bad packets would switch it off for everyone.
+                _bridge?.ReportExtensionFailure(packet.ExtensionId,
+                    $"Rejected a malformed '{packet.CommandId}' request from player {sourcePlayerId}: {malformedReason}");
+                return new CommandResult(packet.RequestId, CommandStatus.Rejected, "Malformed request.");
+            }
             if (transaction.IsRejected)
                 return new CommandResult(packet.RequestId, CommandStatus.Rejected, transaction.RejectionReason);
             bool postCommitFailed = Commit(transaction);
@@ -423,8 +502,7 @@ internal sealed class ExtensionRuntime
             {
                 postCommitFailed = true;
                 RecordFailure(transaction.ExtensionId, ex);
-                _bridge.ReportExtensionFailure(transaction.ExtensionId,
-                    $"Post-commit effect failed: {ex.GetType().Name}: {ex.Message}");
+                _bridge.ReportExtensionFailure(transaction.ExtensionId, $"Post-commit effect failed: {ex}");
             }
         }
         return postCommitFailed;
@@ -453,15 +531,14 @@ internal sealed class ExtensionRuntime
         {
             // Reported so it shows up in the logs, but never disabled: cutting one of our
             // own features off mid-session would desync the players instead of protecting them.
-            _bridge?.ReportExtensionFailure(extensionId,
-                $"{exception.GetType().Name}: {exception.Message}");
+            _bridge?.ReportExtensionFailure(extensionId, exception.ToString());
             return;
         }
 
         int count = _extensionFailures.TryGetValue(extensionId, out var current) ? current + 1 : 1;
         _extensionFailures[extensionId] = count;
         _bridge?.ReportExtensionFailure(extensionId,
-            $"Failure {count}/{CircuitBreakerFailureThreshold}: {exception.GetType().Name}: {exception.Message}");
+            $"Failure {count}/{CircuitBreakerFailureThreshold}: {exception}");
         if (count < CircuitBreakerFailureThreshold || !_disabledExtensions.Add(extensionId)) return;
         string reason = $"Disabled after {count} failures during this session.";
         SafeInvoke(ExtensionDisabled, extensionId, reason, "ExtensionDisabled");
@@ -474,7 +551,7 @@ internal sealed class ExtensionRuntime
         foreach (var handler in handlers.GetInvocationList().OfType<Action>())
         {
             try { handler(); }
-            catch (Exception ex) { _bridge?.ReportExtensionFailure("cairnmp.api", $"{eventName} subscriber failed: {ex.Message}"); }
+            catch (Exception ex) { _bridge?.ReportExtensionFailure("cairnmp.api", $"{eventName} subscriber failed: {ex}"); }
         }
     }
 
@@ -484,7 +561,7 @@ internal sealed class ExtensionRuntime
         foreach (var handler in handlers.GetInvocationList().OfType<Action<T>>())
         {
             try { handler(value); }
-            catch (Exception ex) { _bridge?.ReportExtensionFailure("cairnmp.api", $"{eventName} subscriber failed: {ex.Message}"); }
+            catch (Exception ex) { _bridge?.ReportExtensionFailure("cairnmp.api", $"{eventName} subscriber failed: {ex}"); }
         }
     }
 
@@ -494,15 +571,12 @@ internal sealed class ExtensionRuntime
         foreach (var handler in handlers.GetInvocationList().OfType<Action<T1, T2>>())
         {
             try { handler(first, second); }
-            catch (Exception ex) { _bridge?.ReportExtensionFailure("cairnmp.api", $"{eventName} subscriber failed: {ex.Message}"); }
+            catch (Exception ex) { _bridge?.ReportExtensionFailure("cairnmp.api", $"{eventName} subscriber failed: {ex}"); }
         }
     }
 
     private MultiplayerPlayer FindPlayer(int playerId)
-    {
-        if (LocalPlayer.Id == playerId) return LocalPlayer;
-        return Players.FirstOrDefault(player => player.Id == playerId);
-    }
+        => TryGetPlayer(playerId, out var player) ? player : default;
 
     private uint NextRequestId()
     {
@@ -511,11 +585,14 @@ internal sealed class ExtensionRuntime
         return id;
     }
 
-    private static void ValidateContract(MultiplayerExtension extension, string contractId, params object[] required)
+    private static void ValidateContract(MultiplayerExtension extension, string kind, string contractId,
+        params object[] required)
     {
         if (extension == null) throw new ArgumentNullException(nameof(extension));
         if (!IsValidContractId(contractId))
-            throw new ArgumentException("Contract id must be 1-64 lowercase ASCII characters using letters, digits, '.', '-' or '_'.", nameof(contractId));
+            throw new ArgumentException(
+                $"The {kind} id '{contractId}' of extension '{extension.Id}' is invalid: use 1-64 lowercase ASCII characters, letters, digits, '.', '-' or '_'.",
+                nameof(contractId));
         if (required.Any(value => value == null)) throw new ArgumentNullException(nameof(required));
     }
 

@@ -254,6 +254,7 @@ internal sealed partial class NetworkManager
         internal ExtensionNetworkBridge(NetworkManager network) => _network = network;
 
         public bool IsConnected => _network._steamTransportActive;
+        public bool IsSessionReady => IsConnected && IsAdmitted(_network.LocalPlayerId);
         public bool IsHost => _network._steamLobby?.IsHost == true;
         public int LocalPlayerId => _network.LocalPlayerId;
         public MultiplayerPlayer LocalPlayer => _network.ToApiPlayer(_network.LocalPlayerId);
@@ -269,9 +270,48 @@ internal sealed partial class NetworkManager
             }
         }
 
+        public bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        {
+            player = default;
+            if (!IsKnownPlayer(playerId)) return false;
+            player = _network.ToApiPlayer(playerId);
+            return true;
+        }
+
+        public bool TryGetPresence(int playerId, out PlayerPresence presence)
+        {
+            presence = default;
+            if (!IsKnownPlayer(playerId)) return false;
+            if (playerId == _network.LocalPlayerId)
+            {
+                presence = new PlayerPresence(playerId, ToActivity(_network._localState), _network._localSceneName);
+                return true;
+            }
+
+            var remote = _network._remotePlayers[playerId];
+            presence = new PlayerPresence(playerId, ToActivity(remote.State), remote.SceneName);
+            return true;
+        }
+
         public bool IsExtensionEnabled(string extensionId, int playerId)
             => _network._enabledExtensionsByPlayer.TryGetValue(playerId, out var enabled) &&
                enabled.Contains(extensionId);
+
+        private bool IsAdmitted(int playerId) => _network._enabledExtensionsByPlayer.ContainsKey(playerId);
+
+        // The same players Players lists: the local one, and remote ones the host admitted.
+        private bool IsKnownPlayer(int playerId)
+            => IsConnected && (playerId == _network.LocalPlayerId ||
+                               (_network._remotePlayers.ContainsKey(playerId) && IsAdmitted(playerId)));
+
+        private static PlayerActivity ToActivity(PlayerState state) => state switch
+        {
+            PlayerState.InMenu => PlayerActivity.InMenu,
+            PlayerState.Loading => PlayerActivity.Loading,
+            PlayerState.InGame => PlayerActivity.InGame,
+            PlayerState.Bivouac => PlayerActivity.Bivouac,
+            _ => PlayerActivity.Unknown,
+        };
 
         public void SendCommand(ClientExtensionCommand command)
             => _network.SendSteamPacketToHost(PacketId.ClientExtensionCommand, command, reliable: true);

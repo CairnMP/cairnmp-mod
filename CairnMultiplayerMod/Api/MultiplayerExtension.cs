@@ -55,6 +55,22 @@ public sealed class MultiplayerCommand<TRequest>
     internal string CommandId { get; }
     internal PayloadCodec<TRequest> Codec { get; }
 
+    /// <summary>
+    /// Sends the command and calls <paramref name="onResult"/> with the host's answer on the
+    /// game thread, where touching Cairn and Unity is safe. On the host it is called before
+    /// <c>Send</c> returns. Never throws.
+    /// </summary>
+    public void Send(TRequest request, Action<CommandResult> onResult)
+        => Runtime.SendCommand(this, request, onResult);
+
+    /// <summary>Sends the command without waiting for the answer. A refusal is logged.</summary>
+    public void Send(TRequest request) => Runtime.SendCommand(this, request, null);
+
+    /// <summary>
+    /// Sends the command and returns the host's answer as a task. Code after an <c>await</c>
+    /// may resume off the game thread: prefer <see cref="Send(TRequest, Action{CommandResult})"/>
+    /// when the answer touches the game.
+    /// </summary>
     public Task<CommandResult> SendAsync(TRequest request, CancellationToken cancellationToken = default)
         => Runtime.SendCommandAsync(this, request, cancellationToken);
 }

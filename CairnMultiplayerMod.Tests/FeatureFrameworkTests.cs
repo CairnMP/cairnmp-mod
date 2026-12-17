@@ -761,6 +761,7 @@ public sealed class FeatureFrameworkTests : IDisposable
         internal FakeBridge(bool isHost = true) => _isHost = isHost;
 
         public bool IsConnected => true;
+        public bool IsSessionReady => true;
         public bool IsHost => _isHost;
         public int LocalPlayerId => 1;
         public int LocalPlayerReads { get; private set; }
@@ -775,6 +776,24 @@ public sealed class FeatureFrameworkTests : IDisposable
         public IReadOnlyList<MultiplayerPlayer> Players => new[] { LocalPlayer };
         public List<ServerExtensionEvent> Events { get; } = new();
         public List<ServerExtensionState> States { get; } = new();
+
+        public bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        {
+            foreach (var candidate in Players)
+            {
+                if (candidate.Id != playerId) continue;
+                player = candidate;
+                return true;
+            }
+            player = default;
+            return false;
+        }
+
+        public bool TryGetPresence(int playerId, out PlayerPresence presence)
+        {
+            presence = default;
+            return false;
+        }
 
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) { }

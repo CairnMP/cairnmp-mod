@@ -14,7 +14,12 @@ internal sealed class ExtensionDefinition
 
 internal interface ICommandHandler
 {
-    void Invoke(MultiplayerPlayer sender, byte[] payload, ExtensionTransaction transaction);
+    /// <summary>
+    /// Decodes the request, then runs the handler. Returns false without running it when the
+    /// payload does not decode to a request: that is the sender's fault, not the extension's.
+    /// </summary>
+    bool TryInvoke(MultiplayerPlayer sender, byte[] payload, ExtensionTransaction transaction,
+        out string malformedReason);
 }
 
 internal sealed class CommandHandler<T> : ICommandHandler
@@ -28,10 +33,25 @@ internal sealed class CommandHandler<T> : ICommandHandler
         _handler = handler;
     }
 
-    public void Invoke(MultiplayerPlayer sender, byte[] payload, ExtensionTransaction transaction)
+    public bool TryInvoke(MultiplayerPlayer sender, byte[] payload, ExtensionTransaction transaction,
+        out string malformedReason)
     {
-        var request = _command.Codec.Deserialize(payload);
+        T request;
+        try { request = _command.Codec.Deserialize(payload); }
+        catch (Exception ex)
+        {
+            malformedReason = $"{ex.GetType().Name}: {ex.Message}";
+            return false;
+        }
+        if (request is null)
+        {
+            malformedReason = "the request is null";
+            return false;
+        }
+
+        malformedReason = "";
         _handler(new HostCommandContext<T>(sender, request, transaction));
+        return true;
     }
 }
 

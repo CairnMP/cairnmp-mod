@@ -47,11 +47,14 @@ public sealed class ExampleExtensionMod : MelonMod
             MelonLogger.Msg($"Player {message.Payload.PlayerId} added {message.Payload.Amount} point(s).");
     }
 
-    public async void RequestOnePoint()
+    public void RequestOnePoint()
     {
-        var result = await _addScore.SendAsync(new AddScoreRequest { Amount = 1 });
-        if (!result.Committed)
-            MelonLogger.Warning($"Score request rejected: {result.Reason}");
+        // The callback runs on the game thread, so it may touch Cairn and Unity objects.
+        _addScore.Send(new AddScoreRequest { Amount = 1 }, result =>
+        {
+            if (!result.Committed)
+                MelonLogger.Warning($"Score request rejected: {result.Reason}");
+        });
     }
 }
 
