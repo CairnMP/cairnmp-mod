@@ -11,7 +11,9 @@ namespace CairnMultiplayerMod.Internal.Game.Roping;
 /// not hand its stash over at the ledge. Recall still brings the bot back. Climbers take
 /// pitons by hand. Repairing pitons in the bivouac is
 /// <see cref="RobotPawnController.Repair"/> and the repair submenu; neither is patched, and
-/// neither is <see cref="RobotPawnController.OnEnterBivouac"/>.
+/// neither is <see cref="RobotPawnController.OnEnterBivouac"/>. The instant hand-over that
+/// cutscenes trigger stays unpatched as well: Il2CppInterop's detour reads its
+/// <c>Nullable&lt;int&gt;</c> argument as a pointer and crashes the game.
 /// </summary>
 internal static class ClimbotPitonRecoveryPatch
 {
@@ -50,7 +52,6 @@ internal static class ClimbotPitonRecoveryPatch
                          ?? throw new MissingMethodException(sweep.Name, nameof(RobotPawnController.RecoveringQuickdraw.RecoverQuickDraw));
             Harmony.Patch(pocket, prefix: new HarmonyMethod(typeof(ClimbotPitonRecoveryPatch), nameof(AllowPocket)));
             Handover(robot, nameof(RobotPawnController.TransferPitonsIfCloseEnough));
-            Handover(robot, nameof(RobotPawnController.TransferPitonsInstantWithNoAnimation));
             RefuseRefill(typeof(InventoryManager), nameof(InventoryManager.RefillPitons));
             RefuseRefill(typeof(InventoryManager), nameof(InventoryManager.SilentlyRefillAssistModePitons));
             var auto = AccessTools.Method(robot, nameof(RobotPawnController.ShouldTriggerAutoRecover))
