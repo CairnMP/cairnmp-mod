@@ -13,6 +13,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 | Version | Date | Channel | Highlights |
 | --- | --- | --- | --- |
+| [2.9.2](#292--2026-12-18-beta) | 2026-12-18 | Beta | No more crash at the waterfall cutscene, and `/tp` and `/bring` work again |
 | [2.9.1](#291--2026-12-16-beta) | 2026-12-16 | Beta | Rope Team tents open once every climber is at the camp |
 | [2.9.0](#290--2026-12-14-beta) | 2026-12-14 | Beta | Rope Team for up to eight climbers on Cairn's own rope |
 | [2.8.0](#280--2026-12-11-stable) | 2026-12-11 | Stable | Rope Team rebuild, controller radial menu and a redrawn multiplayer panel |
@@ -53,7 +54,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
-## [Unreleased]
+## [2.9.2] — 2026-12-18 (beta)
 
 ### Fixed
 
