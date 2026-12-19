@@ -16,6 +16,9 @@ internal sealed partial class NetworkManager
     // Admission belongs to actual Steam presence, not a client-controlled disconnect packet.
     private readonly HashSet<ulong> _manifestHandledPeers = new();
     private ExtensionNetworkBridge _extensionBridge;
+    private ExtensionOutbox _extensionOutbox;
+
+    private ExtensionOutbox ExtensionTraffic => _extensionOutbox ??= new ExtensionOutbox(SteamSink);
 
     private void InitializeExtensionApi()
     {
@@ -52,6 +55,12 @@ internal sealed partial class NetworkManager
         if (id == PacketId.ClientExtensionCommand)
         {
             HandleClientExtensionCommand(playerId, reader);
+            return true;
+        }
+
+        if (id == PacketId.ClientExtensionStream)
+        {
+            HandleClientExtensionStream(playerId, reader);
             return true;
         }
 
@@ -100,13 +109,32 @@ internal sealed partial class NetworkManager
         var command = new ClientExtensionCommand();
         command.Deserialize(reader);
         var result = MultiplayerApi.Runtime.ExecuteHostCommand(playerId, command);
-        _extensionBridge.SendCommandResult(playerId, new ServerExtensionCommandResult
+        // Never queued behind the extension's paced traffic: a sender waiting on a large state
+        // would time out, and might retry a command that did commit.
+        SteamSink.SendTo(playerId, PacketId.ServerExtensionCommandResult, new ServerExtensionCommandResult
         {
             RequestId = result.RequestId,
             Status = (ExtensionCommandStatus)result.Status,
             Reason = result.Reason,
-        });
+        }, NetReliability.ReliableOrdered);
     }
+
+    private void HandleClientExtensionStream(int playerId, System.IO.BinaryReader reader)
+    {
+        var packet = new ClientExtensionStream();
+        packet.Deserialize(reader);
+        if (!MultiplayerApi.Runtime.AcceptClientStream(playerId, packet)) return;
+        _extensionBridge.RelayStream(new ServerExtensionStream
+        {
+            FromPlayerId = playerId,
+            ExtensionId = packet.ExtensionId,
+            StreamId = packet.StreamId,
+            Payload = packet.Payload,
+        }, exceptPlayerId: playerId);
+    }
+
+    // The extensions that ship with CairnMP are small and keep their own pace.
+    private static bool IsPaced(string extensionId) => !MultiplayerApi.Runtime.IsPrivileged(extensionId);
 
     private bool IsExtensionPeerAdmitted(ulong remoteSteamId)
         => _enabledExtensionsByPlayer.ContainsKey(StableSteamPlayerId(remoteSteamId));
@@ -153,6 +181,20 @@ internal sealed partial class NetworkManager
         var packet = new ServerExtensionState();
         packet.Deserialize(reader);
         MultiplayerApi.Runtime.ApplyState(packet);
+    }
+
+    private void HandleExtensionStateChunk(System.IO.BinaryReader reader)
+    {
+        var packet = new ServerExtensionStateChunk();
+        packet.Deserialize(reader);
+        MultiplayerApi.Runtime.ApplyStateChunk(packet);
+    }
+
+    private void HandleExtensionStream(System.IO.BinaryReader reader)
+    {
+        var packet = new ServerExtensionStream();
+        packet.Deserialize(reader);
+        MultiplayerApi.Runtime.ApplyStream(packet);
     }
 
     private void HandleExtensionPeerStatus(System.IO.BinaryReader reader)
@@ -211,7 +253,7 @@ internal sealed partial class NetworkManager
         if (!_enabledExtensionsByPlayer.TryGetValue(playerId, out var enabled)) return;
         foreach (var extensionId in enabled)
             foreach (var state in MultiplayerApi.Runtime.SnapshotFor(extensionId))
-                SteamSink.SendTo(playerId, PacketId.ServerExtensionState, state, NetReliability.ReliableOrdered);
+                ExtensionTraffic.Send(playerId, state, IsPaced(extensionId));
     }
 
     private void NotifyExtensionPeerLeft(int playerId)
@@ -222,6 +264,7 @@ internal sealed partial class NetworkManager
         // send this Server* packet to everyone, who dropped it as non-host traffic.
         if (_steamLobby != null && _steamLobby.IsHost)
             BroadcastPeerStatus(playerId, joined: false);
+        _extensionOutbox?.RemoveClient(playerId);
         _enabledExtensionsByPlayer.Remove(playerId);
         MultiplayerApi.Runtime.NotifyPlayerLeft(player);
     }
@@ -230,6 +273,7 @@ internal sealed partial class NetworkManager
     {
         _manifestHandledPeers.Clear();
         _enabledExtensionsByPlayer.Clear();
+        _extensionOutbox?.Clear();
         _extensionBridge = null;
         MultiplayerApi.Runtime.Detach();
     }
@@ -297,6 +341,8 @@ internal sealed partial class NetworkManager
             => _network._enabledExtensionsByPlayer.TryGetValue(playerId, out var enabled) &&
                enabled.Contains(extensionId);
 
+        public bool IsBacklogged(string extensionId) => _network._extensionOutbox?.IsBacklogged(extensionId) == true;
+
         private bool IsAdmitted(int playerId) => _network._enabledExtensionsByPlayer.ContainsKey(playerId);
 
         // The same players Players lists: the local one, and remote ones the host admitted.
@@ -316,27 +362,58 @@ internal sealed partial class NetworkManager
         public void SendCommand(ClientExtensionCommand command)
             => _network.SendSteamPacketToHost(PacketId.ClientExtensionCommand, command, reliable: true);
 
-        public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result)
-            => _network.SteamSink.SendTo(targetPlayerId, PacketId.ServerExtensionCommandResult,
-                result, NetReliability.ReliableOrdered);
-
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId)
         {
-            foreach (var pair in _network._enabledExtensionsByPlayer)
-            {
-                if (pair.Key == _network.LocalPlayerId || !pair.Value.Contains(extensionId)) continue;
-                _network.SteamSink.SendTo(pair.Key, PacketId.ServerExtensionEvent,
-                    multiplayerEvent, NetReliability.ReliableOrdered);
-            }
+            bool paced = IsPaced(extensionId);
+            foreach (var playerId in PlayersWith(extensionId, exceptPlayerId: 0))
+                _network.ExtensionTraffic.Send(playerId, multiplayerEvent, paced);
         }
 
         public void BroadcastState(ServerExtensionState state, string extensionId)
         {
+            bool paced = IsPaced(extensionId);
+            foreach (var playerId in PlayersWith(extensionId, exceptPlayerId: 0))
+                _network.ExtensionTraffic.Send(playerId, state, paced);
+        }
+
+        public void SendStream(string extensionId, string streamId, byte[] payload)
+        {
+            if (!IsHost)
+            {
+                _network.SendSteamPacketToHost(PacketId.ClientExtensionStream, new ClientExtensionStream
+                {
+                    ExtensionId = extensionId,
+                    StreamId = streamId,
+                    Payload = payload,
+                }, reliable: false);
+                return;
+            }
+
+            RelayStream(new ServerExtensionStream
+            {
+                FromPlayerId = LocalPlayerId,
+                ExtensionId = extensionId,
+                StreamId = streamId,
+                Payload = payload,
+            }, exceptPlayerId: 0);
+        }
+
+        internal void RelayStream(ServerExtensionStream stream, int exceptPlayerId)
+        {
+            foreach (var playerId in PlayersWith(stream.ExtensionId, exceptPlayerId))
+                _network.SteamSink.SendTo(playerId, PacketId.ServerExtensionStream, stream,
+                    NetReliability.UnreliableSequenced);
+        }
+
+        // Remote players the host admitted with this extension.
+        private IEnumerable<int> PlayersWith(string extensionId, int exceptPlayerId)
+        {
             foreach (var pair in _network._enabledExtensionsByPlayer)
             {
-                if (pair.Key == _network.LocalPlayerId || !pair.Value.Contains(extensionId)) continue;
-                _network.SteamSink.SendTo(pair.Key, PacketId.ServerExtensionState,
-                    state, NetReliability.ReliableOrdered);
+                if (pair.Key == _network.LocalPlayerId || pair.Key == exceptPlayerId ||
+                    !pair.Value.Contains(extensionId))
+                    continue;
+                yield return pair.Key;
             }
         }
 

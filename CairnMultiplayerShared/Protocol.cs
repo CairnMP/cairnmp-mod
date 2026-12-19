@@ -6,7 +6,7 @@ namespace CairnMultiplayer.Shared;
 /// </summary>
 public static class Protocol
 {
-    public const int Version = 19;
+    public const int Version = 20;
     public const string ConnectionKey = "cairnmp";
     public const int DefaultPort = 14000;
 
@@ -55,6 +55,25 @@ public static class Protocol
     public const float TimeStateUpdateIntervalSeconds = 0.5f;
 
     public const float TimeStateFastForwardIntervalSeconds = 1f / 15f;
+
+    /// <summary>
+    /// Largest payload of a managed extension command or event, and of a replicated state sent
+    /// as a single packet.
+    /// </summary>
+    public const int MaxExtensionPayloadBytes = 48 * 1024;
+
+    /// <summary>Largest replicated extension state. Above one packet, the host sends it in chunks.</summary>
+    public const int MaxExtensionStateBytes = 1024 * 1024;
+
+    public const int ExtensionStateChunkBytes = 16 * 1024;
+
+    /// <summary>
+    /// Keeps an extension stream packet, ids included, under the size at which the Steam
+    /// transport switches an unreliable send to reliable.
+    /// </summary>
+    public const int MaxExtensionStreamPayloadBytes = 900;
+
+    public const int MaxExtensionDisplayNameLength = 64;
 }
 
 /// <summary>
@@ -99,6 +118,8 @@ public enum PacketId : byte
     ClientFeatureStream = 19,
     /// <summary>The sender took up a piton another climber placed.</summary>
     ClientPitonRecovered = 20,
+    /// <summary>A third-party extension's real-time payload, for the host to relay.</summary>
+    ClientExtensionStream = 21,
 
     ServerHandshakeAck = 64,
     ServerHandshakeReject = 65,
@@ -122,6 +143,10 @@ public enum PacketId : byte
     ServerFeatureStream = 89,
     /// <summary>Tells a piton's owner that another climber took it up.</summary>
     ServerPitonRecovered = 90,
+    /// <summary>One slice of a replicated extension state too large for a single packet.</summary>
+    ServerExtensionStateChunk = 91,
+    /// <summary>Host relay of an extension stream, carrying the sender's id.</summary>
+    ServerExtensionStream = 92,
 }
 
 /// <summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 namespace CairnMultiplayer.Shared.Extensions;
 
@@ -48,7 +49,7 @@ public static class ExtensionNegotiator
             {
                 if (hostEntry.Required)
                     return ExtensionNegotiationResult.Reject(
-                        $"This lobby needs the mod '{pair.Key}' ({hostEntry.Version}). Install it, then join again.");
+                        $"This lobby needs the mod {DescribeWithVersion(hostEntry)}. Install it, then join again.");
                 continue;
             }
 
@@ -67,7 +68,7 @@ public static class ExtensionNegotiator
             if (pair.Value.Required && !host.ContainsKey(pair.Key))
             {
                 return ExtensionNegotiationResult.Reject(
-                    $"The host does not have the mod '{pair.Key}', which your game requires.");
+                    $"The host does not have the mod {Describe(pair.Value)}, which your game requires.");
             }
         }
 
@@ -144,7 +145,7 @@ public static class ExtensionNegotiator
 
         if (!Accepts(host, clientVersion) || !Accepts(client, hostVersion))
         {
-            reason = $"The mod '{host.Id}' does not match: the host has {host.Version}, you have {client.Version}.";
+            reason = $"The mod {Describe(host)} does not match: the host has {host.Version}, you have {client.Version}.";
             return false;
         }
 
@@ -175,6 +176,37 @@ public static class ExtensionNegotiator
             if (comparison != 0) return comparison;
         }
         return 0;
+    }
+
+    /// <summary>
+    /// The display name a peer advertised, made safe to show: no control characters, no
+    /// angle brackets the UI would read as rich text, and at most
+    /// <see cref="Protocol.MaxExtensionDisplayNameLength"/> characters. Empty when none is left.
+    /// </summary>
+    public static string SanitizeDisplayName(string? displayName)
+    {
+        if (string.IsNullOrEmpty(displayName)) return "";
+        var kept = new StringBuilder(Math.Min(displayName.Length, Protocol.MaxExtensionDisplayNameLength));
+        foreach (char c in displayName)
+        {
+            if (char.IsControl(c) || c == '<' || c == '>') continue;
+            if (kept.Length == Protocol.MaxExtensionDisplayNameLength) break;
+            kept.Append(c);
+        }
+        return kept.ToString().Trim();
+    }
+
+    // 'Custom Gym' (com.example.gym), or 'com.example.gym' when the mod has no display name.
+    private static string Describe(ExtensionManifestEntry entry)
+    {
+        string name = SanitizeDisplayName(entry.DisplayName);
+        return name.Length == 0 ? $"'{entry.Id}'" : $"'{name}' ({entry.Id})";
+    }
+
+    private static string DescribeWithVersion(ExtensionManifestEntry entry)
+    {
+        string name = SanitizeDisplayName(entry.DisplayName);
+        return name.Length == 0 ? $"'{entry.Id}' ({entry.Version})" : $"'{name}' ({entry.Id} {entry.Version})";
     }
 
     private static bool TryParseBound(string value, out Version? version)

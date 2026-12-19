@@ -2,14 +2,19 @@
 
 `CairnMultiplayer.Api` lets another MelonLoader mod take part in a CairnMP
 session without touching Steam, peers or packets. Your mod declares typed
-commands, replicated state and events. CairnMP negotiates compatibility when a
-player joins, routes every command to the host, and replicates what the host
-commits.
+commands, replicated state, events and streams. CairnMP negotiates
+compatibility when a player joins, routes every command to the host, and
+replicates what the host commits.
 
 > [!NOTE]
 > The public API version is `MultiplayerApi.Version == 2`. It is independent of
 > both the CairnMP release version and the wire protocol version. Version 2 only
 > adds members: a mod built against version 1 keeps working.
+>
+> Check the version you need with `>=`, never `==`: a mod that requires exactly
+> version 1 turns itself off on version 2. `Version` is a constant, so your code
+> sees the value it was compiled against. Read the installed value with
+> `(int)typeof(MultiplayerApi).GetField(nameof(MultiplayerApi.Version)).GetRawConstantValue()`.
 
 To start a new mod, clone the
 [cairnmp-mod-example](https://github.com/CairnMP/cairnmp-mod-example)
@@ -25,6 +30,7 @@ a shorter, single-file version.
 - [Send authoritative commands](#send-authoritative-commands)
 - [Replicate state](#replicate-state)
 - [Publish transient events](#publish-transient-events)
+- [Stream real-time data](#stream-real-time-data)
 - [Understand transactions](#understand-transactions)
 - [Stay on the game thread](#stay-on-the-game-thread)
 - [Serialize payloads](#serialize-payloads)
@@ -97,6 +103,7 @@ var extension = MultiplayerApi.RegisterExtension(new ExtensionRegistration(
     "com.example.shared-goals",
     new Version(1, 2, 0))
 {
+    DisplayName = "Shared Goals",
     Requirement = ExtensionRequirement.Optional,
     MinimumPeerVersion = new Version(1, 0, 0),
     MaximumPeerVersion = new Version(1, 9, 99),
@@ -111,12 +118,16 @@ var extension = MultiplayerApi.RegisterExtension(new ExtensionRegistration(
   `cairnmp-chat`): those are reserved for CairnMP itself;
 - `Version` is missing, or `MinimumPeerVersion` is greater than
   `MaximumPeerVersion`;
+- `DisplayName` is longer than 64 characters;
 - the player is already in a lobby;
 - the same ID is already registered, by your mod or another one.
 
 Use a reverse-domain ID you own, such as `com.yourname.yourmod`. If you started
 from an example, rename its ID: two mods that keep `com.example.team-cheers`
 cannot both load.
+
+`DisplayName` is optional. A player who cannot join because of your mod reads
+it, with the ID, instead of the ID alone.
 
 ### Compatibility
 
@@ -152,8 +163,9 @@ changing a payload's shape, breaks players on the old version.
 | Command | A player asks the host to validate and apply an intention. | No |
 | State | A current value must stay true, including for players who join later. | Yes |
 | Event | Peers need a one-off notification, sound or effect. | No |
+| Stream | Every player sends a value many times a second, such as a position. | No |
 
-Command, state and event IDs follow the extension ID rules, from 1 to 64
+Command, state, event and stream IDs follow the extension ID rules, from 1 to 64
 characters, and must be unique within the extension. Registering the same ID
 twice throws. Register them all at startup, right after `RegisterExtension`:
 every peer must know the same contracts.
@@ -210,7 +222,9 @@ logs a command that does not commit.
 
 When the local player is the host, `Send` runs the handler and calls your
 callback before it returns. On a client, the callback runs once the host's
-answer arrives. `SendAsync` returns the same answer as a task; read
+answer arrives. The host answers at once, so the answer can arrive before a
+large state the command set: read new values in the state's `Changed`
+handler. `SendAsync` returns the same answer as a task; read
 [Stay on the game thread](#stay-on-the-game-thread) before you await it.
 
 The host can also commit an update on its own initiative, for example to reset
@@ -248,6 +262,11 @@ score.Changed += change =>
   will do. `PlayerValues` holds every player-scoped value by player ID, which
   is handy for a lobby leaderboard. Updates arrive in order; a stale revision is
   ignored.
+- A value can take up to 1 MiB once serialized. Above 48 KiB, the host sends it
+  in pieces, at a pace that leaves room for the climbers' own sync: a 1 MiB
+  value takes about 8 seconds to reach each player. `Changed` fires once the
+  whole value has arrived. If the host changes it again before then, players
+  skip straight to the newer value.
 - When the session ends, every copy is cleared without a `Changed`
   notification. Subscribe to `MultiplayerApi.SessionEnded` to reset your own
   view.
@@ -271,6 +290,34 @@ including the host and the sender.
 Use replicated state instead whenever a player joining later must know the
 current value.
 
+## Stream real-time data
+
+A stream carries values a player sends many times a second, such as the
+position of an object they hold. It skips the host's validation: any player
+can send, and the host relays the payload to every other player with the
+extension.
+
+```csharp
+var cursor = extension.RegisterStream<CursorPosition>("cursor");
+cursor.Received += message => MoveCursor(message.SourcePlayerId, message.Payload);
+
+// Every frame, or as often as the value changes:
+cursor.Send(new CursorPosition { X = x, Y = y });
+```
+
+- Nothing is guaranteed. A payload can be lost or arrive out of order, and a
+  player who joins later never sees earlier ones. Send the full value each
+  time, not a change.
+- `Send` never throws. It returns `false` outside a ready session, when the
+  extension is off for the local player, or when the serialized value is
+  larger than 900 bytes. Use a compact codec: JSON gets large fast.
+- The sender never receives its own payloads.
+- The host relays up to 60 payloads a second per player and stream, after a
+  burst of 30, and drops the rest.
+- A payload that does not decode is dropped and logged. It never counts toward
+  the [circuit breaker](#the-circuit-breaker), since another player's mod may
+  have sent it. Any player can send anything: check the values in `Received`.
+
 ## Understand transactions
 
 `Set`, `Remove`, `Broadcast` and `AfterCommit` stage changes. CairnMP publishes
@@ -281,7 +328,9 @@ The whole transaction is discarded when:
 
 - the handler calls `Reject`;
 - the handler throws;
-- a staged payload fails to serialize, or is larger than 48 KiB.
+- a staged payload fails to serialize, or is larger than its
+  [limit](#serialize-payloads);
+- the extension would hold more than 4 MiB of state in total.
 
 Cairn or Unity changes cannot be rolled back. Make them in `AfterCommit`, so
 they only happen once the managed state is committed:
@@ -363,9 +412,10 @@ client can send numbers far out of range. Check values in the handler.
 Public fields are not serialized by the default JSON codec: use properties.
 
 > [!IMPORTANT]
-> Every serialized payload, command, state or event, is limited to **48 KiB**.
-> Keep state small: it is resent in full on every change and to every late
-> joiner.
+> A serialized command or event is limited to **48 KiB**, a state to **1 MiB**,
+> and a stream payload to **900 bytes**. Keep state small: it is resent in full
+> on every change and to every late joiner, and every peer deserializes it on
+> the game thread.
 
 ## Observe sessions and players
 
@@ -394,7 +444,13 @@ your own mode or level, keep that in player-scoped state.
 
 ## Safety defaults
 
-- All extension traffic is reliable and goes through the host.
+- All extension traffic goes through the host. Everything but streams is
+  reliable and ordered.
+- The host sends each player at most about 128 KiB a second of extension
+  traffic, each mod in turn, so one mod's large state never holds back another
+  mod. While a player is more than 8 MiB behind on a mod's traffic, that mod's
+  commands and `Commit` calls answer `Unavailable` without reaching your
+  handler.
 - Commands time out locally after 10 seconds without an answer from the host.
 - A player may send at most 120 calls to the same command every 10 seconds;
   further calls are `Rejected` until the window ends.

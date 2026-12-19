@@ -71,6 +71,7 @@ namespace CairnMultiplayerMod.Internal.Networking
         public void Update()
         {
             PumpSteamTransport();
+            _extensionOutbox?.Flush();
             CairnMultiplayer.Api.MultiplayerApi.Runtime.Tick();
         }
 

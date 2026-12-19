@@ -16,6 +16,7 @@
     <Compile Include="../CairnMultiplayerMod/Internal/Networking/Authoritative/PitonAuthority.cs" Link="Production/PitonAuthority.cs" />
     <Compile Include="../CairnMultiplayerMod/Internal/Networking/Authoritative/IAuthoritativeSink.cs" Link="Production/IAuthoritativeSink.cs" />
     <Compile Include="../CairnMultiplayerMod/Internal/Networking/Authoritative/PeerBudget.cs" Link="Production/PeerBudget.cs" />
+    <Compile Include="../CairnMultiplayerMod/Internal/Networking/Authoritative/ExtensionOutbox.cs" Link="Production/ExtensionOutbox.cs" />
     <Compile Include="../CairnMultiplayerMod/Internal/Networking/Authoritative/RopeRequests.cs" Link="Production/RopeRequests.cs" />
     <Compile Include="../CairnMultiplayerMod/Internal/Diagnostics/CrashArchiveBuilder.cs" Link="Production/CrashArchiveBuilder.cs" />
     <Compile Include="../CairnMultiplayerMod/Internal/Diagnostics/CrashFingerprint.cs" Link="Production/CrashFingerprint.cs" />

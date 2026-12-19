@@ -163,12 +163,49 @@ public sealed class ExtensionNegotiatorTests
         Assert.Equal(packet.Payload, decoded.Payload);
     }
 
+    [Fact]
+    public void RefusalNamesTheModByItsDisplayName()
+    {
+        var result = ExtensionNegotiator.Negotiate(
+            new[] { Entry("com.example.gym", "1.2.0", required: true, displayName: "Custom Gym") },
+            System.Array.Empty<ExtensionManifestEntry>());
+
+        Assert.Equal("This lobby needs the mod 'Custom Gym' (com.example.gym 1.2.0). Install it, then join again.",
+            result.Reason);
+    }
+
+    [Fact]
+    public void MismatchNamesTheModByItsDisplayName()
+    {
+        var host = Entry("com.example.gym", "2.0.0", required: true, minimum: "2.0", displayName: "Custom Gym");
+        var client = Entry("com.example.gym", "1.0.0", displayName: "Custom Gym");
+
+        var result = ExtensionNegotiator.Negotiate(new[] { host }, new[] { client });
+
+        Assert.Equal("The mod 'Custom Gym' (com.example.gym) does not match: the host has 2.0.0, you have 1.0.0.",
+            result.Reason);
+    }
+
+    [Theory]
+    [InlineData("Custom Gym", "Custom Gym")]
+    [InlineData("  <color=red>Gym</color>\n", "color=redGym/color")]
+    [InlineData("\u0007\t", "")]
+    [InlineData(null, "")]
+    public void DisplayNameIsSanitizedBeforeItIsShown(string? advertised, string shown)
+        => Assert.Equal(shown, ExtensionNegotiator.SanitizeDisplayName(advertised));
+
+    [Fact]
+    public void DisplayNameIsCutToTheLimit()
+        => Assert.Equal(Protocol.MaxExtensionDisplayNameLength,
+            ExtensionNegotiator.SanitizeDisplayName(new string('x', 500)).Length);
+
     private static ExtensionManifestEntry Entry(
         string id,
         string version,
         bool required = false,
         string minimum = "",
-        string maximum = "")
+        string maximum = "",
+        string displayName = "")
         => new()
         {
             Id = id,
@@ -176,5 +213,6 @@ public sealed class ExtensionNegotiatorTests
             MinimumPeerVersion = minimum,
             MaximumPeerVersion = maximum,
             Required = required,
+            DisplayName = displayName,
         };
 }

@@ -103,6 +103,15 @@ public static class PacketValidation
         return true;
     }
 
+    /// <summary>The slice is not empty, fits in a chunk, and lies inside a state of a legal size.</summary>
+    public static bool IsValidExtensionStateChunk(ServerExtensionStateChunk chunk)
+    {
+        int length = chunk.Data?.Length ?? 0;
+        return chunk.TotalLength > 0 && chunk.TotalLength <= Protocol.MaxExtensionStateBytes
+               && length > 0 && length <= Protocol.ExtensionStateChunkBytes
+               && chunk.Offset >= 0 && chunk.Offset <= chunk.TotalLength - length;
+    }
+
     private static bool IsValidVectorArray(float[]? values, bool required, string fieldName, out string? reason,
         float maxAbs = float.PositiveInfinity)
     {

@@ -32,6 +32,9 @@ public sealed class MultiplayerExtension
     public MultiplayerEvent<T> RegisterEvent<T>(string eventId, PayloadCodec<T> codec = null)
         => Runtime.RegisterEvent(this, eventId, codec ?? PayloadCodec<T>.Json);
 
+    public MultiplayerStream<T> RegisterStream<T>(string streamId, PayloadCodec<T> codec = null)
+        => Runtime.RegisterStream(this, streamId, codec ?? PayloadCodec<T>.Json);
+
     public bool IsEnabledForPlayer(int playerId) => Runtime.IsExtensionEnabled(Id, playerId);
 
     /// <summary>Runs a host-originated atomic update without manufacturing a client command.</summary>

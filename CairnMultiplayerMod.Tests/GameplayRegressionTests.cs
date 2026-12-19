@@ -1338,7 +1338,8 @@ public sealed class GameplayRegressionTests
 
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) => Commands.Add(command.CommandId);
-        public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result) { }
+        public bool IsBacklogged(string extensionId) => false;
+        public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent message, string extensionId) => Events.Add(message.EventId);
         public void BroadcastState(ServerExtensionState state, string extensionId) { }
         public void ReportExtensionFailure(string extensionId, string message) { }

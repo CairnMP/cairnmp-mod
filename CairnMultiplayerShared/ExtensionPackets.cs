@@ -12,6 +12,9 @@ public struct ExtensionManifestEntry
     public string MaximumPeerVersion;
     public bool Required;
 
+    /// <summary>Name players read, such as "Custom Gym". Untrusted: sanitize before showing it.</summary>
+    public string DisplayName;
+
     public void Serialize(BinaryWriter writer)
     {
         PacketCodec.WriteString(writer, Id ?? "");
@@ -19,6 +22,7 @@ public struct ExtensionManifestEntry
         PacketCodec.WriteString(writer, MinimumPeerVersion ?? "");
         PacketCodec.WriteString(writer, MaximumPeerVersion ?? "");
         writer.Write(Required);
+        PacketCodec.WriteString(writer, DisplayName ?? "");
     }
 
     public void Deserialize(BinaryReader reader)
@@ -28,6 +32,7 @@ public struct ExtensionManifestEntry
         MinimumPeerVersion = PacketCodec.ReadString(reader);
         MaximumPeerVersion = PacketCodec.ReadString(reader);
         Required = reader.ReadBoolean();
+        DisplayName = PacketCodec.ReadString(reader);
     }
 }
 
@@ -189,6 +194,102 @@ public struct ServerExtensionState : IPacket
     }
 }
 
+/// <summary>
+/// One slice of a replicated state larger than <see cref="Protocol.MaxExtensionPayloadBytes"/>.
+/// The host sends the slices of a revision in order, on the reliable channel.
+/// </summary>
+public struct ServerExtensionStateChunk : IPacket
+{
+    public string ExtensionId;
+    public string StateId;
+    public int ScopePlayerId;
+    public ulong Revision;
+    public int TotalLength;
+    public int Offset;
+    public byte[] Data;
+
+    public void Serialize(BinaryWriter writer)
+    {
+        EnsureValidDataLength(Data?.Length ?? 0);
+        PacketCodec.WriteString(writer, ExtensionId ?? "");
+        PacketCodec.WriteString(writer, StateId ?? "");
+        writer.Write(ScopePlayerId);
+        writer.Write(Revision);
+        writer.Write(TotalLength);
+        writer.Write(Offset);
+        PacketCodec.WriteBytes(writer, Data);
+    }
+
+    public void Deserialize(BinaryReader reader)
+    {
+        ExtensionId = PacketCodec.ReadString(reader);
+        StateId = PacketCodec.ReadString(reader);
+        ScopePlayerId = reader.ReadInt32();
+        Revision = reader.ReadUInt64();
+        TotalLength = reader.ReadInt32();
+        Offset = reader.ReadInt32();
+        Data = PacketCodec.ReadBytes(reader);
+        EnsureValidDataLength(Data.Length);
+    }
+
+    private static void EnsureValidDataLength(int length)
+    {
+        if (length > Protocol.ExtensionStateChunkBytes)
+            throw new InvalidDataException($"Extension state chunk too large: {length} bytes");
+    }
+}
+
+/// <summary>A third-party extension's real-time payload, sent by any player to the host.</summary>
+public struct ClientExtensionStream : IPacket
+{
+    public string ExtensionId;
+    public string StreamId;
+    public byte[] Payload;
+
+    public void Serialize(BinaryWriter writer)
+    {
+        ExtensionPacketSerialization.EnsureValidStreamPayload(Payload?.Length ?? 0);
+        PacketCodec.WriteString(writer, ExtensionId ?? "");
+        PacketCodec.WriteString(writer, StreamId ?? "");
+        PacketCodec.WriteBytes(writer, Payload);
+    }
+
+    public void Deserialize(BinaryReader reader)
+    {
+        ExtensionId = PacketCodec.ReadString(reader);
+        StreamId = PacketCodec.ReadString(reader);
+        Payload = PacketCodec.ReadBytes(reader);
+        ExtensionPacketSerialization.EnsureValidStreamPayload(Payload.Length);
+    }
+}
+
+/// <summary>Host relay of <see cref="ClientExtensionStream"/>, or the host's own, tagged with the sender.</summary>
+public struct ServerExtensionStream : IPacket
+{
+    public int FromPlayerId;
+    public string ExtensionId;
+    public string StreamId;
+    public byte[] Payload;
+
+    public void Serialize(BinaryWriter writer)
+    {
+        ExtensionPacketSerialization.EnsureValidStreamPayload(Payload?.Length ?? 0);
+        writer.Write(FromPlayerId);
+        PacketCodec.WriteString(writer, ExtensionId ?? "");
+        PacketCodec.WriteString(writer, StreamId ?? "");
+        PacketCodec.WriteBytes(writer, Payload);
+    }
+
+    public void Deserialize(BinaryReader reader)
+    {
+        FromPlayerId = reader.ReadInt32();
+        ExtensionId = PacketCodec.ReadString(reader);
+        StreamId = PacketCodec.ReadString(reader);
+        Payload = PacketCodec.ReadBytes(reader);
+        ExtensionPacketSerialization.EnsureValidStreamPayload(Payload.Length);
+    }
+}
+
 /// <summary>Host-authoritative extension capability update for one lobby member.</summary>
 public struct ServerExtensionPeerStatus : IPacket
 {
@@ -213,6 +314,12 @@ public struct ServerExtensionPeerStatus : IPacket
 
 internal static class ExtensionPacketSerialization
 {
+    internal static void EnsureValidStreamPayload(int length)
+    {
+        if (length > Protocol.MaxExtensionStreamPayloadBytes)
+            throw new InvalidDataException($"Extension stream payload too large: {length} bytes");
+    }
+
     internal static void WriteExtensionIds(BinaryWriter writer, string[]? extensionIds)
     {
         int count = extensionIds?.Length ?? 0;

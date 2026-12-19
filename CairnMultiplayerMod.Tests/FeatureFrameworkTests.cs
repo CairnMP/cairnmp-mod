@@ -797,7 +797,8 @@ public sealed class FeatureFrameworkTests : IDisposable
 
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) { }
-        public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result) { }
+        public bool IsBacklogged(string extensionId) => false;
+        public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId) => Events.Add(multiplayerEvent);
         public void BroadcastState(ServerExtensionState state, string extensionId) => States.Add(state);
         public void ReportExtensionFailure(string extensionId, string message) { }

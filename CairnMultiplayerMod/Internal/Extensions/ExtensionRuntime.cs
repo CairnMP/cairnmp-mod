@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using CairnMultiplayer.Api;
 using CairnMultiplayer.Shared;
 using CairnMultiplayer.Shared.Extensions;
+using CairnMultiplayerMod.Internal.Networking.Authoritative;
 
 namespace CairnMultiplayerMod.Internal.Extensions;
 
@@ -22,26 +23,35 @@ internal interface IExtensionNetworkBridge
     bool TryGetPlayer(int playerId, out MultiplayerPlayer player);
     bool TryGetPresence(int playerId, out PlayerPresence presence);
     bool IsExtensionEnabled(string extensionId, int playerId);
+    /// <summary>Clients are still far behind on this extension's earlier traffic.</summary>
+    bool IsBacklogged(string extensionId);
     void SendCommand(ClientExtensionCommand command);
-    void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result);
     void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId);
     void BroadcastState(ServerExtensionState state, string extensionId);
+    /// <summary>To the host from a client; from the host, to every player with the extension.</summary>
+    void SendStream(string extensionId, string streamId, byte[] payload);
     void ReportExtensionFailure(string extensionId, string message);
 }
 
 internal sealed class ExtensionRuntime
 {
-    internal const int MaxManagedPayloadBytes = 48 * 1024;
+    /// <summary>Bounds the host's memory and the replay a late joiner waits for.</summary>
+    internal const int MaxStateBytesPerExtension = 4 * 1024 * 1024;
+    private const int StreamPacketsPerSecond = 60;
+    private const int StreamBurstPackets = 30;
     private const int MaxCommandsPerWindow = 120;
     private static readonly TimeSpan CommandRateWindow = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(10);
     private const int CircuitBreakerFailureThreshold = 3;
     private const string ReservedIdPrefix = "cairnmp";
+    private const string BackloggedReason = "Players are still receiving this mod's earlier updates. Try again shortly.";
 
     private readonly Dictionary<string, ExtensionDefinition> _extensions = new(StringComparer.Ordinal);
     private readonly Dictionary<(string extensionId, string commandId), ICommandHandler> _commands = new();
     private readonly Dictionary<(string extensionId, string stateId), IReplicatedStateHandle> _states = new();
     private readonly Dictionary<(string extensionId, string eventId), IMultiplayerEventHandle> _events = new();
+    private readonly Dictionary<(string extensionId, string streamId), (IMultiplayerStreamHandle handle, PeerBudget budget)> _streams = new();
+    private readonly ExtensionStateAssembler _stateAssembler = new();
     private readonly ConcurrentDictionary<uint, PendingCommand> _pendingCommands = new();
     private readonly Dictionary<(string extensionId, string stateId, int scopePlayerId), ServerExtensionState> _officialStates = new();
     private readonly Dictionary<(int playerId, string extensionId, string commandId), RateWindow> _commandRates = new();
@@ -125,6 +135,10 @@ internal sealed class ExtensionRuntime
                 nameof(registration));
         if (registration.Version == null)
             throw new ArgumentException("Extension version is required.", nameof(registration));
+        if (registration.DisplayName?.Length > Protocol.MaxExtensionDisplayNameLength)
+            throw new ArgumentException(
+                $"The display name of extension '{registration.Id}' is longer than {Protocol.MaxExtensionDisplayNameLength} characters.",
+                nameof(registration));
         if (registration.MinimumPeerVersion != null && registration.MaximumPeerVersion != null &&
             registration.MinimumPeerVersion > registration.MaximumPeerVersion)
             throw new ArgumentException("MinimumPeerVersion cannot be greater than MaximumPeerVersion.", nameof(registration));
@@ -141,6 +155,7 @@ internal sealed class ExtensionRuntime
             MinimumPeerVersion = registration.MinimumPeerVersion?.ToString() ?? "",
             MaximumPeerVersion = registration.MaximumPeerVersion?.ToString() ?? "",
             Required = registration.Requirement == ExtensionRequirement.Required,
+            DisplayName = registration.DisplayName ?? "",
         });
         _extensions.Add(registration.Id, definition);
         return new MultiplayerExtension(this, definition);
@@ -159,7 +174,7 @@ internal sealed class ExtensionRuntime
         return extension;
     }
 
-    private bool IsPrivileged(string extensionId)
+    internal bool IsPrivileged(string extensionId)
         => extensionId != null && _privilegedExtensions.Contains(extensionId);
 
     // "cairnmp" itself, and "cairnmp" followed by a separator: "cairnmp.core", "cairnmp-x"...
@@ -200,6 +215,63 @@ internal sealed class ExtensionRuntime
         return multiplayerEvent;
     }
 
+    internal MultiplayerStream<T> RegisterStream<T>(MultiplayerExtension extension, string streamId, PayloadCodec<T> codec)
+    {
+        ValidateContract(extension, "stream", streamId, codec);
+        var key = (extension.Id, streamId);
+        if (_streams.ContainsKey(key)) throw DuplicateContract("stream", extension.Id, streamId);
+        var stream = new MultiplayerStream<T>(this, extension.Id, streamId, codec,
+            message => _bridge?.ReportExtensionFailure(extension.Id, message));
+        _streams.Add(key, (stream, new PeerBudget(StreamBurstPackets, StreamPacketsPerSecond)));
+        return stream;
+    }
+
+    /// <summary>Sends a stream payload. Returns false, without throwing, when it cannot leave.</summary>
+    internal bool SendStream<T>(MultiplayerStream<T> stream, T value)
+    {
+        if (!IsSessionReady || _disabledExtensions.Contains(stream.ExtensionId) ||
+            !IsExtensionEnabled(stream.ExtensionId, LocalPlayerId))
+            return false;
+
+        byte[] payload;
+        try { payload = stream.Codec.Serialize(value) ?? Array.Empty<byte>(); }
+        catch (Exception ex)
+        {
+            stream.ReportFailure($"Could not serialize a payload: {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
+        if (payload.Length > Protocol.MaxExtensionStreamPayloadBytes)
+        {
+            stream.ReportFailure(
+                $"Dropped a {payload.Length}-byte payload: a stream payload is limited to {Protocol.MaxExtensionStreamPayloadBytes} bytes.");
+            return false;
+        }
+
+        _bridge.SendStream(stream.ExtensionId, stream.StreamId, payload);
+        return true;
+    }
+
+    /// <summary>
+    /// Checks a client's stream payload and hands it to the host's own subscribers. Returns
+    /// whether the host should relay it to the other players.
+    /// </summary>
+    internal bool AcceptClientStream(int sourcePlayerId, ClientExtensionStream packet)
+    {
+        if (!IsHost || !_streams.TryGetValue((packet.ExtensionId ?? "", packet.StreamId ?? ""), out var stream))
+            return false;
+        if (_disabledExtensions.Contains(packet.ExtensionId) || !IsExtensionEnabled(packet.ExtensionId, sourcePlayerId))
+            return false;
+        if (!stream.budget.Take(sourcePlayerId)) return false;
+        return stream.handle.Deliver(sourcePlayerId, packet.Payload ?? Array.Empty<byte>());
+    }
+
+    internal void ApplyStream(ServerExtensionStream packet)
+    {
+        if (_disabledExtensions.Contains(packet.ExtensionId ?? "")) return;
+        if (!_streams.TryGetValue((packet.ExtensionId ?? "", packet.StreamId ?? ""), out var stream)) return;
+        stream.handle.Deliver(packet.FromPlayerId, packet.Payload ?? Array.Empty<byte>());
+    }
+
     internal Task<CommandResult> SendCommandAsync<T>(MultiplayerCommand<T> command, T request,
         CancellationToken cancellationToken)
     {
@@ -217,9 +289,9 @@ internal sealed class ExtensionRuntime
             return Task.FromResult(new CommandResult(0, CommandStatus.Failed,
                 $"Could not serialize command: {ex.Message}"));
         }
-        if (payload.Length > MaxManagedPayloadBytes)
+        if (payload.Length > Protocol.MaxExtensionPayloadBytes)
             return Task.FromResult(new CommandResult(0, CommandStatus.Rejected,
-                $"Command payload exceeds {MaxManagedPayloadBytes} bytes."));
+                $"Command payload exceeds {Protocol.MaxExtensionPayloadBytes} bytes."));
 
         uint requestId = NextRequestId();
         var packet = new ClientExtensionCommand
@@ -293,7 +365,9 @@ internal sealed class ExtensionRuntime
             return new CommandResult(packet.RequestId, CommandStatus.Rejected, "Unknown extension command.");
         if (!IsExtensionEnabled(packet.ExtensionId, sourcePlayerId))
             return new CommandResult(packet.RequestId, CommandStatus.Rejected, "Extension is not enabled for this player.");
-        if ((packet.Payload?.Length ?? 0) > MaxManagedPayloadBytes)
+        if (_bridge.IsBacklogged(packet.ExtensionId))
+            return new CommandResult(packet.RequestId, CommandStatus.Unavailable, BackloggedReason);
+        if ((packet.Payload?.Length ?? 0) > Protocol.MaxExtensionPayloadBytes)
             return new CommandResult(packet.RequestId, CommandStatus.Rejected, "Command payload is too large.");
         if (!ConsumeCommandBudget(sourcePlayerId, packet.ExtensionId, packet.CommandId))
             return new CommandResult(packet.RequestId, CommandStatus.Rejected, "Extension command rate limit exceeded.");
@@ -334,6 +408,8 @@ internal sealed class ExtensionRuntime
         if (_disabledExtensions.Contains(extension.Id))
             return new CommandResult(0, CommandStatus.Unavailable,
                 "Extension was disabled for this session after repeated failures.");
+        if (_bridge.IsBacklogged(extension.Id))
+            return new CommandResult(0, CommandStatus.Unavailable, BackloggedReason);
 
         var transaction = new ExtensionTransaction(extension.Id, LocalPlayer.Id);
         try
@@ -390,6 +466,8 @@ internal sealed class ExtensionRuntime
                 _bridge.BroadcastState(removal, removal.ExtensionId);
             }
         }
+        foreach (var stream in _streams.Values)
+            stream.budget.Remove(player.Id);
         SafeInvoke(PlayerLeft, player, "PlayerLeft");
     }
 
@@ -404,6 +482,9 @@ internal sealed class ExtensionRuntime
         foreach (var state in _states.Values)
             state.Reset();
         _officialStates.Clear();
+        _stateAssembler.Clear();
+        foreach (var stream in _streams.Values)
+            stream.budget.Clear();
         _commandRates.Clear();
         _extensionFailures.Clear();
         _disabledExtensions.Clear();
@@ -447,8 +528,26 @@ internal sealed class ExtensionRuntime
     {
         if (_disabledExtensions.Contains(packet.ExtensionId ?? "")) return;
         if (!_states.TryGetValue((packet.ExtensionId ?? "", packet.StateId ?? ""), out var handle)) return;
+        // A whole value replaces any older one still arriving in chunks.
+        _stateAssembler.Discard(packet.ExtensionId, packet.StateId, packet.ScopePlayerId);
         try { handle.Apply(packet.ScopePlayerId, packet.Revision, packet.Removed, packet.Payload ?? Array.Empty<byte>()); }
         catch (Exception ex) { RecordFailure(packet.ExtensionId, ex); }
+    }
+
+    internal void ApplyStateChunk(ServerExtensionStateChunk chunk)
+    {
+        if (_disabledExtensions.Contains(chunk.ExtensionId ?? "")) return;
+        if (!_states.ContainsKey((chunk.ExtensionId ?? "", chunk.StateId ?? ""))) return;
+        switch (_stateAssembler.Add(chunk, out var completed, out var reason))
+        {
+            case StateChunkOutcome.Completed:
+                ApplyState(completed);
+                break;
+            case StateChunkOutcome.Dropped:
+                _bridge?.ReportExtensionFailure(chunk.ExtensionId,
+                    $"Dropped a chunk of state '{chunk.StateId}' from the host: {reason}.");
+                break;
+        }
     }
 
     internal IReadOnlyList<ServerExtensionState> SnapshotFor(string extensionId)
@@ -461,6 +560,7 @@ internal sealed class ExtensionRuntime
     private bool Commit(ExtensionTransaction transaction)
     {
         bool postCommitFailed = false;
+        EnsureStateBudget(transaction);
         foreach (var state in transaction.States)
             state.Handle.Validate(state.Payload, state.Removed);
         foreach (var multiplayerEvent in transaction.Events)
@@ -506,6 +606,28 @@ internal sealed class ExtensionRuntime
             }
         }
         return postCommitFailed;
+    }
+
+    /// <summary>Refuses a commit that would leave a third-party extension holding too much state.</summary>
+    private void EnsureStateBudget(ExtensionTransaction transaction)
+    {
+        if (transaction.States.Count == 0 || IsPrivileged(transaction.ExtensionId)) return;
+
+        var staged = new Dictionary<(string stateId, int scopePlayerId), int>();
+        foreach (var state in transaction.States)
+            staged[(state.StateId, state.ScopePlayerId)] = state.Payload.Length;
+        long total = staged.Values.Sum(length => (long)length);
+        foreach (var pair in _officialStates)
+        {
+            if (pair.Key.extensionId != transaction.ExtensionId ||
+                staged.ContainsKey((pair.Key.stateId, pair.Key.scopePlayerId)))
+                continue;
+            total += pair.Value.Payload?.Length ?? 0;
+        }
+
+        if (total > MaxStateBytesPerExtension)
+            throw new InvalidOperationException(
+                $"Extension '{transaction.ExtensionId}' would hold {total} bytes of state, above the {MaxStateBytesPerExtension}-byte limit.");
     }
 
     private bool ConsumeCommandBudget(int playerId, string extensionId, string commandId)

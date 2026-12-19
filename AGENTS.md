@@ -381,8 +381,8 @@ node --test "scripts/*.test.js"
 
 `CairnMultiplayer.Tests` compiles some production files directly (see the
 `<Compile Include=... Link=...>` items in its `.csproj`): `ChatCompletion`,
-`PitonAuthority`, `IAuthoritativeSink`, `PeerBudget`, `RopeRequests`,
-`CrashArchiveBuilder`, `CrashFingerprint`, `DiagnosticRetention`,
+`PitonAuthority`, `IAuthoritativeSink`, `PeerBudget`, `ExtensionOutbox`,
+`RopeRequests`, `CrashArchiveBuilder`, `CrashFingerprint`, `DiagnosticRetention`,
 `BoundedSessionLog`, `PerformanceCapture` and `PerformanceReport`. Those files
 must stay free of Unity, IL2CPP, MelonLoader and Harmony, or CI breaks.
 

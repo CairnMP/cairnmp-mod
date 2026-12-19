@@ -61,9 +61,17 @@ All notable CairnMP changes are documented here. Releases follow
   `IsSessionReady`, player lookup by ID, each player's activity and scene, and
   `Get`, `GetForPlayer` and `PlayerValues` on replicated state. Mods built for
   version 1 keep working.
+- Mod API: a mod can share a value of up to 1 MiB with the lobby, such as a
+  whole level layout. It reaches each player, late joiners included, in pieces
+  that leave room for the climbers' own sync.
+- Mod API: mods can stream values many times a second, such as a position, to
+  the other players.
+- Mod API: a mod can give itself a display name, which players read when they
+  cannot join because of it.
 
 ### Changed
 
+- The lobby protocol goes from 19 to **20**. Every lobby member must update.
 - A player who cannot join because of a mod now reads which mod is missing or
   does not match, and which versions each side has.
 - Mod API: a version bound compares only the components it spells out, so a

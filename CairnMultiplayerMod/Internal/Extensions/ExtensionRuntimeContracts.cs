@@ -70,6 +70,16 @@ internal interface IMultiplayerEventHandle
     void Apply(int sourcePlayerId, byte[] payload);
 }
 
+internal interface IMultiplayerStreamHandle
+{
+    /// <summary>
+    /// Decodes a payload from another player and hands it to the subscribers. Returns false
+    /// when it does not decode: the sender's fault, so it is logged but never held against
+    /// the extension.
+    /// </summary>
+    bool Deliver(int sourcePlayerId, byte[] payload);
+}
+
 internal sealed class ExtensionTransaction
 {
     private static ulong _nextRevision = 1;
@@ -92,7 +102,7 @@ internal sealed class ExtensionTransaction
     {
         EnsureOwned(state?.ExtensionId);
         byte[] payload = removed ? Array.Empty<byte>() : state.Codec.Serialize(value) ?? Array.Empty<byte>();
-        EnsureSize(payload);
+        EnsureSize(payload, Protocol.MaxExtensionStateBytes);
         States.Add(new StagedState(state.StateId, state, scopePlayerId, _nextRevision++, removed, payload));
     }
 
@@ -100,7 +110,7 @@ internal sealed class ExtensionTransaction
     {
         EnsureOwned(multiplayerEvent?.ExtensionId);
         byte[] payload = multiplayerEvent.Codec.Serialize(value) ?? Array.Empty<byte>();
-        EnsureSize(payload);
+        EnsureSize(payload, Protocol.MaxExtensionPayloadBytes);
         Events.Add(new StagedEvent(multiplayerEvent.EventId, multiplayerEvent, payload));
     }
 
@@ -125,10 +135,10 @@ internal sealed class ExtensionTransaction
             throw new InvalidOperationException("A command may only mutate contracts owned by its extension.");
     }
 
-    private static void EnsureSize(byte[] payload)
+    private static void EnsureSize(byte[] payload, int maxBytes)
     {
-        if (payload.Length > ExtensionRuntime.MaxManagedPayloadBytes)
-            throw new InvalidOperationException($"Managed effect exceeds {ExtensionRuntime.MaxManagedPayloadBytes} bytes.");
+        if (payload.Length > maxBytes)
+            throw new InvalidOperationException($"Managed effect of {payload.Length} bytes exceeds {maxBytes} bytes.");
     }
 }
 

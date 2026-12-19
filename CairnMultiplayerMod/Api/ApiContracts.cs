@@ -33,6 +33,12 @@ public sealed class ExtensionRegistration
     public Version MinimumPeerVersion { get; init; }
     public Version MaximumPeerVersion { get; init; }
     public ExtensionRequirement Requirement { get; init; } = ExtensionRequirement.Optional;
+
+    /// <summary>
+    /// The name players read when the mod is missing or does not match, such as "Custom Gym".
+    /// At most 64 characters. Without one, players read the id.
+    /// </summary>
+    public string DisplayName { get; init; }
 }
 
 /// <summary>Transport-independent player identity exposed to integrations.</summary>

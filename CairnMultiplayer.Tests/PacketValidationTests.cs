@@ -101,6 +101,29 @@ public sealed class PacketValidationTests
             1f, 2f, 3f, 0f, 0f, 0f, 1f, quality: 1, hp: 100, itemId: -1));
     }
 
+    [Fact]
+    public void StateChunkMustLieInsideALegalState()
+    {
+        Assert.True(PacketValidation.IsValidExtensionStateChunk(Chunk(total: 100, offset: 90, length: 10)));
+        Assert.False(PacketValidation.IsValidExtensionStateChunk(Chunk(total: 100, offset: 91, length: 10)));
+        Assert.False(PacketValidation.IsValidExtensionStateChunk(Chunk(total: 100, offset: -1, length: 10)));
+        Assert.False(PacketValidation.IsValidExtensionStateChunk(Chunk(total: 100, offset: 0, length: 0)));
+        Assert.False(PacketValidation.IsValidExtensionStateChunk(Chunk(total: 0, offset: 0, length: 1)));
+        Assert.False(PacketValidation.IsValidExtensionStateChunk(
+            Chunk(total: Protocol.MaxExtensionStateBytes + 1, offset: 0, length: 1)));
+        Assert.False(PacketValidation.IsValidExtensionStateChunk(
+            Chunk(total: Protocol.MaxExtensionStateBytes, offset: 0, length: Protocol.ExtensionStateChunkBytes + 1)));
+    }
+
+    private static ServerExtensionStateChunk Chunk(int total, int offset, int length) => new()
+    {
+        ExtensionId = "com.example.gym",
+        StateId = "layout",
+        TotalLength = total,
+        Offset = offset,
+        Data = new byte[length],
+    };
+
     private static WeatherSyncData ValidWeather() => new()
     {
         IsValid = true,
