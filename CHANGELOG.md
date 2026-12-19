@@ -81,8 +81,8 @@ All notable CairnMP changes are documented here. Releases follow
 
 - Another mod can no longer stop CairnMP from starting by registering one of its
   reserved `cairnmp` IDs.
-- A player sending malformed requests can no longer switch off another mod's
-  multiplayer features for the whole lobby.
+- A player sending malformed requests, or filling a mod's shared state, can no
+  longer switch off that mod's multiplayer features for the whole lobby.
 - Mod API: a command sent before the host admits the player now answers at once
   instead of timing out after 10 seconds.
 - `/tp` and `/bring` move the climber again. They answered but left everyone

@@ -215,7 +215,7 @@ logs a command that does not commit.
 | `CommandStatus` | Meaning |
 | --- | --- |
 | `Committed` | The host accepted the command and published its effects. |
-| `Rejected` | The handler called `Reject`, or CairnMP refused the command: unknown command, extension off for that player, payload too large, malformed request, rate limit reached. `Reason` says which. |
+| `Rejected` | The handler called `Reject`, or CairnMP refused the command: unknown command, extension off for that player, payload too large, malformed request, rate limit reached, state limit reached. `Reason` says which. |
 | `Failed` | The request could not be serialized, or the handler threw. |
 | `TimedOut` | The host did not answer within 10 seconds. |
 | `Unavailable` | Not in a session, the host has not admitted this player yet, the session ended while waiting, or the extension was disabled for the session. |
@@ -349,9 +349,9 @@ the committed state.
 
 Each exception from a handler, a `Commit` callback, an `AfterCommit` action, or
 a state or event from the host that fails to deserialize counts as one failure
-for your extension. A malformed request from a client does not count: it is
-rejected, so one modified client cannot switch your extension off for the
-whole lobby.
+for your extension. A malformed request from a client, or a commit that would
+go over the 4 MiB state limit, does not count: it is rejected, so one modified
+client cannot switch your extension off for the whole lobby.
 A successful command resets the count. After three failures in a row, CairnMP
 disables your extension on that peer for the rest of the session, and
 `MultiplayerApi.ExtensionDisabled` fires there with your extension ID and a

@@ -429,9 +429,28 @@ public sealed class ExtensionTransactionTests
         var replacement = extension.Commit(context =>
             context.SetForPlayer(layout, 1, new byte[Protocol.MaxExtensionStateBytes]));
 
-        Assert.Equal(CommandStatus.Failed, overBudget.Status);
+        Assert.Equal(CommandStatus.Rejected, overBudget.Status);
         Assert.Contains("limit", overBudget.Reason);
         Assert.True(replacement.Committed);
+    }
+
+    [Fact]
+    public void PlayersFillingTheStateBudgetDoNotSwitchTheExtensionOff()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.gym", new Version(1, 0, 0)));
+        var layout = extension.RegisterState("layout", Bytes);
+        var save = extension.RegisterCommand<int>("save", context =>
+            context.SetForPlayer(layout, context.Request, new byte[Protocol.MaxExtensionStateBytes]));
+        runtime.Attach(bridge);
+        int fits = ExtensionRuntime.MaxStateBytesPerExtension / Protocol.MaxExtensionStateBytes;
+        for (int player = 1; player <= fits; player++)
+            Assert.True(runtime.ExecuteHostCommand(2, Packet(save, player)).Committed);
+
+        for (int attempt = 0; attempt < 5; attempt++)
+            Assert.Equal(CommandStatus.Rejected, runtime.ExecuteHostCommand(2, Packet(save, fits + 1)).Status);
+
+        Assert.True(runtime.ExecuteHostCommand(2, Packet(save, 1)).Committed);
     }
 
     [Fact]

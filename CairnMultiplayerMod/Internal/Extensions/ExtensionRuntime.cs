@@ -386,6 +386,8 @@ internal sealed class ExtensionRuntime
             }
             if (transaction.IsRejected)
                 return new CommandResult(packet.RequestId, CommandStatus.Rejected, transaction.RejectionReason);
+            if (ExceedsStateBudget(transaction, out var overBudget))
+                return RefuseOverBudget(packet.RequestId, transaction.ExtensionId, overBudget);
             bool postCommitFailed = Commit(transaction);
             if (!postCommitFailed)
                 _extensionFailures.Remove(packet.ExtensionId);
@@ -417,6 +419,8 @@ internal sealed class ExtensionRuntime
             buildEffects(new AuthoritativeContext(transaction));
             if (transaction.IsRejected)
                 return new CommandResult(0, CommandStatus.Rejected, transaction.RejectionReason);
+            if (ExceedsStateBudget(transaction, out var overBudget))
+                return RefuseOverBudget(0, transaction.ExtensionId, overBudget);
             bool postCommitFailed = Commit(transaction);
             if (!postCommitFailed) _extensionFailures.Remove(extension.Id);
             return new CommandResult(0, CommandStatus.Committed, "");
@@ -560,7 +564,6 @@ internal sealed class ExtensionRuntime
     private bool Commit(ExtensionTransaction transaction)
     {
         bool postCommitFailed = false;
-        EnsureStateBudget(transaction);
         foreach (var state in transaction.States)
             state.Handle.Validate(state.Payload, state.Removed);
         foreach (var multiplayerEvent in transaction.Events)
@@ -608,10 +611,11 @@ internal sealed class ExtensionRuntime
         return postCommitFailed;
     }
 
-    /// <summary>Refuses a commit that would leave a third-party extension holding too much state.</summary>
-    private void EnsureStateBudget(ExtensionTransaction transaction)
+    /// <summary>Whether this commit would leave a third-party extension holding too much state.</summary>
+    private bool ExceedsStateBudget(ExtensionTransaction transaction, out string reason)
     {
-        if (transaction.States.Count == 0 || IsPrivileged(transaction.ExtensionId)) return;
+        reason = null;
+        if (transaction.States.Count == 0 || IsPrivileged(transaction.ExtensionId)) return false;
 
         var staged = new Dictionary<(string stateId, int scopePlayerId), int>();
         foreach (var state in transaction.States)
@@ -625,9 +629,19 @@ internal sealed class ExtensionRuntime
             total += pair.Value.Payload?.Length ?? 0;
         }
 
-        if (total > MaxStateBytesPerExtension)
-            throw new InvalidOperationException(
-                $"Extension '{transaction.ExtensionId}' would hold {total} bytes of state, above the {MaxStateBytesPerExtension}-byte limit.");
+        if (total <= MaxStateBytesPerExtension) return false;
+        reason = $"Extension '{transaction.ExtensionId}' would hold {total} bytes of state, above the {MaxStateBytesPerExtension}-byte limit.";
+        return true;
+    }
+
+    /// <summary>
+    /// Players' commands can fill a mod's state, so a full budget refuses the commit without
+    /// counting against the mod: three such commands would switch it off for everyone.
+    /// </summary>
+    private CommandResult RefuseOverBudget(uint requestId, string extensionId, string reason)
+    {
+        _bridge?.ReportExtensionFailure(extensionId, reason);
+        return new CommandResult(requestId, CommandStatus.Rejected, reason);
     }
 
     private bool ConsumeCommandBudget(int playerId, string extensionId, string commandId)
