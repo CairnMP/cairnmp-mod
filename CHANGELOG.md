@@ -77,6 +77,8 @@ All notable CairnMP changes are documented here. Releases follow
   does not match, and which versions each side has.
 - Mod API: a version bound compares only the components it spells out, so a
   maximum of `1.9` accepts every `1.9.x`.
+- Mod API: a command whose request does not decode, or decodes to `null`, is
+  refused before the handler runs.
 
 ### Fixed
 
