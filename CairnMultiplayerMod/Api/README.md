@@ -29,6 +29,7 @@ a shorter, single-file version.
 - [Choose the right primitive](#choose-the-right-primitive)
 - [Send authoritative commands](#send-authoritative-commands)
 - [Replicate state](#replicate-state)
+- [Let players own a value](#let-players-own-a-value)
 - [Publish transient events](#publish-transient-events)
 - [Stream real-time data](#stream-real-time-data)
 - [Understand transactions](#understand-transactions)
@@ -162,6 +163,7 @@ changing a payload's shape, breaks players on the old version.
 | --- | --- | ---: |
 | Command | A player asks the host to validate and apply an intention. | No |
 | State | A current value must stay true, including for players who join later. | Yes |
+| Owned state | Each player keeps a value of their own, such as a status, that the host checks. | Yes |
 | Event | Peers need a one-off notification, sound or effect. | No |
 | Stream | Every player sends a value many times a second, such as a position. | No |
 
@@ -273,6 +275,35 @@ score.Changed += change =>
 
 Only a command handler or `extension.Commit` on the host can change state.
 
+## Let players own a value
+
+An owned state holds one value per player, which that player sets for
+themselves: a status, a loadout, the level they have loaded. The host checks
+each write, then stores it under the sender's ID, so no player can write
+another's value:
+
+```csharp
+var status = extension.RegisterOwnedState<GymStatus>("status",
+    (sender, value) => value.Note?.Length > 80 ? "Note too long." : null);
+
+status.SetMine(new GymStatus { Phase = "ready" });
+status.Changed += change => RefreshCard(change.ScopePlayerId);
+```
+
+- The check runs on the host, on the game thread. Return `null` to accept the
+  value, or the reason to refuse it: `SetMine`'s callback receives it as a
+  `Rejected` result. Without a check, the host stores any value that decodes.
+- `SetMine` and `RemoveMine` never throw. Without a callback, a write the host
+  refuses is logged. A `null` value fails locally; clear a value with
+  `RemoveMine` instead.
+- Every peer reads the values with `TryGetForPlayer`, `GetForPlayer` and
+  `PlayerValues`. Late joiners receive every value, and a player's value is
+  removed when they leave.
+- Each write is a command: it counts toward the command rate limit, and its
+  value is limited to 48 KiB once serialized.
+- The ID shares its namespace with `RegisterState`, not with
+  `RegisterCommand`.
+
 ## Publish transient events
 
 Events are not kept. Use them for effects that a player joining later does not
@@ -284,8 +315,19 @@ scored.Received += message =>
 ```
 
 `SourcePlayerId` is the player whose command produced the event, or the host
-for `Commit`. Events reach every peer that has the extension enabled,
+for `Commit`. `Broadcast` reaches every peer that has the extension enabled,
 including the host and the sender.
+
+`SendTo` sends an event to one player, or to a list of players, and to nobody
+else:
+
+```csharp
+context.SendTo(hint, context.Sender.Id, "The top hold is loose.");
+context.SendTo(regroup, teamIds, new Regroup { Camp = "Arch" });
+```
+
+The host receives it only when it is one of those players. A player who is not
+in the session, or does not have the extension, is skipped.
 
 Use replicated state instead whenever a player joining later must know the
 current value.
@@ -320,7 +362,7 @@ cursor.Send(new CursorPosition { X = x, Y = y });
 
 ## Understand transactions
 
-`Set`, `Remove`, `Broadcast` and `AfterCommit` stage changes. CairnMP publishes
+`Set`, `Remove`, `Broadcast`, `SendTo` and `AfterCommit` stage changes. CairnMP publishes
 nothing until the handler returns, then applies states, then events, then the
 `AfterCommit` actions, in the order you staged them.
 

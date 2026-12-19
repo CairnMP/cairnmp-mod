@@ -69,6 +69,10 @@ All notable CairnMP changes are documented here. Releases follow
   the other players.
 - Mod API: a mod can give itself a display name, which players read when they
   cannot join because of it.
+- Mod API: the host can send an event to one player or a few, and nobody else
+  receives it.
+- Mod API: each player can keep a value of their own, such as a status, that
+  the host checks and the whole lobby sees, late joiners included.
 
 ### Changed
 

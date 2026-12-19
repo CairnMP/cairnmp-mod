@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CairnMultiplayerMod.Internal.Extensions;
 
 namespace CairnMultiplayer.Api;
@@ -36,6 +37,15 @@ public sealed class HostCommandContext<TRequest>
     public void Broadcast<T>(MultiplayerEvent<T> multiplayerEvent, T payload)
         => _transaction.StageEvent(multiplayerEvent, payload);
 
+    /// <summary>Sends the event to one player only; the host receives it when it is that player.</summary>
+    public void SendTo<T>(MultiplayerEvent<T> multiplayerEvent, int playerId, T payload)
+        => _transaction.StageEvent(multiplayerEvent, payload, new[] { playerId });
+
+    /// <summary>Sends the event to these players only. A player not in the session is skipped.</summary>
+    public void SendTo<T>(MultiplayerEvent<T> multiplayerEvent, IEnumerable<int> playerIds, T payload)
+        => _transaction.StageEvent(multiplayerEvent, payload,
+            playerIds ?? throw new ArgumentNullException(nameof(playerIds)));
+
     public void Reject(string reason) => _transaction.Reject(reason);
 
     /// <summary>
@@ -60,6 +70,11 @@ public sealed class AuthoritativeContext
         => _transaction.StageState(state, playerId, removed: true, default(T));
     public void Broadcast<T>(MultiplayerEvent<T> multiplayerEvent, T payload)
         => _transaction.StageEvent(multiplayerEvent, payload);
+    public void SendTo<T>(MultiplayerEvent<T> multiplayerEvent, int playerId, T payload)
+        => _transaction.StageEvent(multiplayerEvent, payload, new[] { playerId });
+    public void SendTo<T>(MultiplayerEvent<T> multiplayerEvent, IEnumerable<int> playerIds, T payload)
+        => _transaction.StageEvent(multiplayerEvent, payload,
+            playerIds ?? throw new ArgumentNullException(nameof(playerIds)));
     public void Reject(string reason) => _transaction.Reject(reason);
     public void AfterCommit(Action effect) => _transaction.StageAfterCommit(effect);
 }

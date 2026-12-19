@@ -687,6 +687,183 @@ public sealed class ExtensionTransactionTests
         Payload = payload,
     };
 
+    [Fact]
+    public void AnEventSentToOnePlayerReachesOnlyThatPlayer()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.whisper", new Version(1, 0, 0)));
+        var whisper = extension.RegisterEvent<string>("whisper");
+        var heardOnHost = 0;
+        whisper.Received += _ => heardOnHost++;
+        runtime.Attach(bridge);
+
+        var result = extension.Commit(context => context.SendTo(whisper, 2, "only you"));
+
+        Assert.True(result.Committed);
+        var sent = Assert.Single(bridge.TargetedEvents);
+        Assert.Equal(2, sent.PlayerId);
+        Assert.Equal("whisper", sent.Event.EventId);
+        Assert.Empty(bridge.Events);
+        Assert.Equal(0, heardOnHost);
+    }
+
+    [Fact]
+    public void TheHostHearsAnEventSentToItOnceAmongOthers()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.team", new Version(1, 0, 0)));
+        var call = extension.RegisterEvent<string>("call");
+        var heardOnHost = 0;
+        call.Received += _ => heardOnHost++;
+        runtime.Attach(bridge);
+
+        extension.Commit(context => context.SendTo(call, new[] { 1, 3, 3 }, "regroup"));
+
+        Assert.Equal(1, heardOnHost);
+        Assert.Equal(new[] { 3 }, bridge.TargetedEvents.Select(sent => sent.PlayerId));
+        Assert.Empty(bridge.Events);
+    }
+
+    [Fact]
+    public void ARejectedCommandSendsNoTargetedEvent()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var extension = runtime.Register(new ExtensionRegistration("com.example.whisper-reject", new Version(1, 0, 0)));
+        var whisper = extension.RegisterEvent<string>("whisper");
+        var command = extension.RegisterCommand<int>("tell", context =>
+        {
+            context.SendTo(whisper, context.Request, "secret");
+            context.Reject("not now");
+        });
+        runtime.Attach(bridge);
+
+        runtime.ExecuteHostCommand(1, Packet(command, 2));
+
+        Assert.Empty(bridge.TargetedEvents);
+    }
+
+    [Fact]
+    public void APlayerSetsOnlyTheirOwnValue()
+    {
+        var client = OwnedStatePair(isHost: false);
+        var host = OwnedStatePair(isHost: true);
+        host.Bridge.RemotePlayers.Add(Guest);
+
+        client.Status.SetMine(new Move { Steps = 4 });
+        var result = host.Runtime.ExecuteHostCommand(Guest.Id, Assert.Single(client.Bridge.SentCommands));
+
+        Assert.True(result.Committed);
+        Assert.Equal(4, host.Status.GetForPlayer(Guest.Id)?.Steps);
+        Assert.False(host.Status.TryGetForPlayer(1, out _));
+        Assert.Equal(new[] { Guest.Id }, host.Status.PlayerValues.Keys);
+        Assert.Equal(Guest.Id, Assert.Single(host.Runtime.SnapshotFor(OwnedExtensionId)).ScopePlayerId);
+    }
+
+    [Fact]
+    public void TheHostRefusesAValueItsCheckRejects()
+    {
+        var client = OwnedStatePair(isHost: false);
+        var host = OwnedStatePair(isHost: true);
+        host.Bridge.RemotePlayers.Add(Guest);
+
+        client.Status.SetMine(new Move { Steps = 99 });
+        var result = host.Runtime.ExecuteHostCommand(Guest.Id, Assert.Single(client.Bridge.SentCommands));
+
+        Assert.Equal(CommandStatus.Rejected, result.Status);
+        Assert.Equal("Too many steps.", result.Reason);
+        Assert.Empty(host.Status.PlayerValues);
+        Assert.Empty(host.Bridge.States);
+    }
+
+    [Fact]
+    public void RemoveMineClearsTheValue()
+    {
+        var host = OwnedStatePair(isHost: true);
+
+        host.Status.SetMine(new Move { Steps = 3 });
+        Assert.Equal(3, host.Status.GetForPlayer(1)?.Steps);
+        CommandResult? answer = null;
+        host.Status.RemoveMine(result => answer = result);
+
+        Assert.True(answer?.Committed);
+        Assert.False(host.Status.TryGetForPlayer(1, out _));
+        Assert.True(host.Bridge.States.Last().Removed);
+        Assert.Empty(host.Runtime.SnapshotFor(OwnedExtensionId));
+    }
+
+    [Fact]
+    public void AnUnknownSenderCannotWriteTheGlobalValue()
+    {
+        var client = OwnedStatePair(isHost: false);
+        var host = OwnedStatePair(isHost: true);
+
+        client.Status.SetMine(new Move { Steps = 1 });
+        var result = host.Runtime.ExecuteHostCommand(9, Assert.Single(client.Bridge.SentCommands));
+
+        Assert.Equal(CommandStatus.Rejected, result.Status);
+        Assert.False(host.Status.TryGetForPlayer(0, out _));
+        Assert.Empty(host.Runtime.SnapshotFor(OwnedExtensionId));
+    }
+
+    [Fact]
+    public void AWriteThatIsNotAnOwnedValueIsMalformed()
+    {
+        var client = OwnedStatePair(isHost: false);
+        var host = OwnedStatePair(isHost: true);
+        host.Bridge.RemotePlayers.Add(Guest);
+        client.Status.SetMine(new Move { Steps = 1 });
+        var packet = Assert.Single(client.Bridge.SentCommands);
+
+        foreach (var payload in new[] { Array.Empty<byte>(), new byte[] { 7 }, new byte[] { 1, 0 }, "\0null"u8.ToArray() })
+        {
+            packet.Payload = payload;
+            Assert.Equal("Malformed request.", host.Runtime.ExecuteHostCommand(Guest.Id, packet).Reason);
+        }
+        client.Status.SetMine(new Move { Steps = 2 });
+
+        Assert.True(host.Runtime.ExecuteHostCommand(Guest.Id, client.Bridge.SentCommands.Last()).Committed);
+    }
+
+    [Fact]
+    public void SetMineRefusesANullValueBeforeSending()
+    {
+        var client = OwnedStatePair(isHost: false);
+        CommandResult? answer = null;
+
+        client.Status.SetMine(null, result => answer = result);
+        client.Runtime.Tick();
+
+        Assert.Equal(CommandStatus.Failed, answer?.Status);
+        Assert.Empty(client.Bridge.SentCommands);
+    }
+
+    [Fact]
+    public void AnOwnedStateTakesItsIdInTheStateNamespaceOnly()
+    {
+        var runtime = new ExtensionRuntime();
+        var extension = runtime.Register(new ExtensionRegistration("com.example.owned-ids", new Version(1, 0, 0)));
+        extension.RegisterOwnedState<int>("status");
+
+        Assert.Throws<InvalidOperationException>(() => extension.RegisterState<int>("status"));
+        Assert.Throws<ArgumentException>(() => extension.RegisterCommand<int>("owned:status", _ => { }));
+        extension.RegisterCommand<int>("status", _ => { });
+    }
+
+    private const string OwnedExtensionId = "com.example.owned";
+    private static readonly MultiplayerPlayer Guest = new(2, "Guest", isLocal: false, isHost: false);
+
+    /// <summary>One side of a session with an owned state that refuses more than 10 steps.</summary>
+    private static (ExtensionRuntime Runtime, FakeBridge Bridge, OwnedState<Move> Status) OwnedStatePair(bool isHost)
+    {
+        var runtime = new ExtensionRuntime();
+        var bridge = new FakeBridge(isHost);
+        var extension = runtime.Register(new ExtensionRegistration(OwnedExtensionId, new Version(1, 0, 0)));
+        var status = extension.RegisterOwnedState<Move>("status",
+            (_, move) => move.Steps > 10 ? "Too many steps." : null);
+        runtime.Attach(bridge);
+        return (runtime, bridge, status);
+    }
+
     private sealed class Move
     {
         public int Steps { get; set; }
@@ -717,8 +894,10 @@ public sealed class ExtensionTransactionTests
         public bool IsHost => _isHost;
         public int LocalPlayerId => 1;
         public MultiplayerPlayer LocalPlayer => new(1, "Host", isLocal: true, isHost: true);
-        public IReadOnlyList<MultiplayerPlayer> Players => new[] { LocalPlayer };
+        public IReadOnlyList<MultiplayerPlayer> Players => RemotePlayers.Prepend(LocalPlayer).ToArray();
+        public List<MultiplayerPlayer> RemotePlayers { get; } = new();
         public List<ServerExtensionEvent> Events { get; } = new();
+        public List<(int PlayerId, ServerExtensionEvent Event)> TargetedEvents { get; } = new();
         public List<ServerExtensionState> States { get; } = new();
         public List<ClientExtensionCommand> SentCommands { get; } = new();
         public Dictionary<int, PlayerPresence> Presences { get; } = new();
@@ -746,6 +925,8 @@ public sealed class ExtensionTransactionTests
         public List<(string StreamId, byte[] Payload)> Streams { get; } = new();
         public void SendStream(string extensionId, string streamId, byte[] payload) => Streams.Add((streamId, payload));
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId) => Events.Add(multiplayerEvent);
+        public void SendEvent(ServerExtensionEvent multiplayerEvent, string extensionId, int playerId)
+            => TargetedEvents.Add((playerId, multiplayerEvent));
         public void BroadcastState(ServerExtensionState state, string extensionId) => States.Add(state);
         public void ReportExtensionFailure(string extensionId, string message) { }
     }

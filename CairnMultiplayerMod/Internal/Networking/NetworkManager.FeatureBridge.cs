@@ -369,6 +369,12 @@ internal sealed partial class NetworkManager
                 _network.ExtensionTraffic.Send(playerId, multiplayerEvent, paced);
         }
 
+        public void SendEvent(ServerExtensionEvent multiplayerEvent, string extensionId, int playerId)
+        {
+            if (playerId == LocalPlayerId || !IsExtensionEnabled(extensionId, playerId)) return;
+            _network.ExtensionTraffic.Send(playerId, multiplayerEvent, IsPaced(extensionId));
+        }
+
         public void BroadcastState(ServerExtensionState state, string extensionId)
         {
             bool paced = IsPaced(extensionId);

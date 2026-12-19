@@ -800,6 +800,7 @@ public sealed class FeatureFrameworkTests : IDisposable
         public bool IsBacklogged(string extensionId) => false;
         public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId) => Events.Add(multiplayerEvent);
+        public void SendEvent(ServerExtensionEvent message, string extensionId, int playerId) { }
         public void BroadcastState(ServerExtensionState state, string extensionId) => States.Add(state);
         public void ReportExtensionFailure(string extensionId, string message) { }
     }

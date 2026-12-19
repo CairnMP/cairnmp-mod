@@ -1341,6 +1341,7 @@ public sealed class GameplayRegressionTests
         public bool IsBacklogged(string extensionId) => false;
         public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent message, string extensionId) => Events.Add(message.EventId);
+        public void SendEvent(ServerExtensionEvent message, string extensionId, int playerId) { }
         public void BroadcastState(ServerExtensionState state, string extensionId) { }
         public void ReportExtensionFailure(string extensionId, string message) { }
     }

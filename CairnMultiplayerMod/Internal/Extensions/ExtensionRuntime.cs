@@ -27,6 +27,8 @@ internal interface IExtensionNetworkBridge
     bool IsBacklogged(string extensionId);
     void SendCommand(ClientExtensionCommand command);
     void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId);
+    /// <summary>To one remote player, when the host admitted them with the extension.</summary>
+    void SendEvent(ServerExtensionEvent multiplayerEvent, string extensionId, int playerId);
     void BroadcastState(ServerExtensionState state, string extensionId);
     /// <summary>To the host from a client; from the host, to every player with the extension.</summary>
     void SendStream(string extensionId, string streamId, byte[] payload);
@@ -44,6 +46,8 @@ internal sealed class ExtensionRuntime
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(10);
     private const int CircuitBreakerFailureThreshold = 3;
     private const string ReservedIdPrefix = "cairnmp";
+    // ':' is outside the contract id alphabet, so no command a mod registers can take this id.
+    private const string OwnedStateCommandPrefix = "owned:";
     private const string BackloggedReason = "Players are still receiving this mod's earlier updates. Try again shortly.";
 
     private readonly Dictionary<string, ExtensionDefinition> _extensions = new(StringComparer.Ordinal);
@@ -202,6 +206,45 @@ internal sealed class ExtensionRuntime
             message => _bridge?.ReportExtensionFailure(extension.Id, message));
         _states.Add(key, state);
         return state;
+    }
+
+    internal OwnedState<T> RegisterOwnedState<T>(MultiplayerExtension extension, string stateId,
+        Func<MultiplayerPlayer, T, string> validate, PayloadCodec<T> codec)
+    {
+        var state = RegisterState(extension, stateId, codec);
+        string commandId = OwnedStateCommandPrefix + stateId;
+        var write = new MultiplayerCommand<OwnedStateWrite<T>>(this, extension.Id, commandId,
+            OwnedStateWrite<T>.CodecOver(codec));
+        _commands.Add((extension.Id, commandId), new CommandHandler<OwnedStateWrite<T>>(write,
+            context => ApplyOwnedWrite(context, state, validate)));
+        return new OwnedState<T>(this, state, write);
+    }
+
+    // The value is stored under the sender's id only: a player can never write another's.
+    private static void ApplyOwnedWrite<T>(HostCommandContext<OwnedStateWrite<T>> context,
+        ReplicatedState<T> state, Func<MultiplayerPlayer, T, string> validate)
+    {
+        // An unknown sender has id 0, the global scope, which no player may write.
+        if (context.Sender.Id == 0)
+        {
+            context.Reject("The sender is not in the session.");
+            return;
+        }
+
+        var write = context.Request;
+        if (write.Removed)
+        {
+            context.RemoveForPlayer(state, context.Sender.Id);
+            return;
+        }
+
+        string refusal = validate?.Invoke(context.Sender, write.Value);
+        if (refusal != null)
+        {
+            context.Reject(refusal);
+            return;
+        }
+        context.SetForPlayer(state, context.Sender.Id, write.Value);
     }
 
     internal MultiplayerEvent<T> RegisterEvent<T>(MultiplayerExtension extension, string eventId, PayloadCodec<T> codec)
@@ -587,16 +630,7 @@ internal sealed class ExtensionRuntime
             _bridge.BroadcastState(packet, transaction.ExtensionId);
         }
         foreach (var multiplayerEvent in transaction.Events)
-        {
-            multiplayerEvent.Handle.Apply(transaction.SourcePlayerId, multiplayerEvent.Payload);
-            _bridge.BroadcastEvent(new ServerExtensionEvent
-            {
-                SourcePlayerId = transaction.SourcePlayerId,
-                ExtensionId = transaction.ExtensionId,
-                EventId = multiplayerEvent.EventId,
-                Payload = multiplayerEvent.Payload,
-            }, transaction.ExtensionId);
-        }
+            Publish(transaction, multiplayerEvent);
 
         foreach (var effect in transaction.AfterCommitEffects)
         {
@@ -609,6 +643,31 @@ internal sealed class ExtensionRuntime
             }
         }
         return postCommitFailed;
+    }
+
+    private void Publish(ExtensionTransaction transaction, StagedEvent multiplayerEvent)
+    {
+        var packet = new ServerExtensionEvent
+        {
+            SourcePlayerId = transaction.SourcePlayerId,
+            ExtensionId = transaction.ExtensionId,
+            EventId = multiplayerEvent.EventId,
+            Payload = multiplayerEvent.Payload,
+        };
+        if (multiplayerEvent.Recipients == null)
+        {
+            multiplayerEvent.Handle.Apply(transaction.SourcePlayerId, multiplayerEvent.Payload);
+            _bridge.BroadcastEvent(packet, transaction.ExtensionId);
+            return;
+        }
+
+        foreach (var playerId in multiplayerEvent.Recipients)
+        {
+            if (playerId == LocalPlayerId)
+                multiplayerEvent.Handle.Apply(transaction.SourcePlayerId, multiplayerEvent.Payload);
+            else
+                _bridge.SendEvent(packet, transaction.ExtensionId, playerId);
+        }
     }
 
     /// <summary>Whether this commit would leave a third-party extension holding too much state.</summary>

@@ -29,6 +29,18 @@ public sealed class MultiplayerExtension
     public ReplicatedState<T> RegisterState<T>(string stateId, PayloadCodec<T> codec = null)
         => Runtime.RegisterState(this, stateId, codec ?? PayloadCodec<T>.Json);
 
+    /// <summary>
+    /// Registers a value each player sets for themselves with <see cref="OwnedState{T}.SetMine"/>.
+    /// On the host, <paramref name="validate"/> sees each write before it is stored: return null
+    /// to accept it, or the reason to refuse it. The state id shares the namespace of
+    /// <see cref="RegisterState{T}"/>.
+    /// </summary>
+    public OwnedState<T> RegisterOwnedState<T>(
+        string stateId,
+        Func<MultiplayerPlayer, T, string> validate = null,
+        PayloadCodec<T> codec = null)
+        => Runtime.RegisterOwnedState(this, stateId, validate, codec ?? PayloadCodec<T>.Json);
+
     public MultiplayerEvent<T> RegisterEvent<T>(string eventId, PayloadCodec<T> codec = null)
         => Runtime.RegisterEvent(this, eventId, codec ?? PayloadCodec<T>.Json);
 
