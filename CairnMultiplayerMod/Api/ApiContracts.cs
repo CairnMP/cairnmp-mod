@@ -192,7 +192,8 @@ public sealed class SessionContext
 
     /// <summary>
     /// The local climber's pitons reach the lobby, and the other climbers' pitons show here.
-    /// Off, CairnMP does neither.
+    /// Off, CairnMP does neither. Pitons still on the wall when it turns back on reach the
+    /// lobby then.
     /// </summary>
     public bool PitonSync { get; init; } = true;
 

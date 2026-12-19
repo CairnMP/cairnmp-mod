@@ -594,7 +594,7 @@ private void LeaveGym()
 | --- | --- | --- |
 | `RopeLinking` | The rope control ties and unties the climber, and its prompt shows. | The control and its prompt do nothing. The rope's own safety, which unties a climber who leaves or dies, stays on. |
 | `HeldDeaths` | A death waits on the death screen while a teammate can still help. | The death plays out at once, as in solo, and the lobby hears the climber is out. |
-| `PitonSync` | The climber's pitons reach the lobby, and the other climbers' pitons show. | CairnMP does neither. |
+| `PitonSync` | The climber's pitons reach the lobby, and the other climbers' pitons show. | CairnMP does neither. Pitons still on the wall when it turns back on reach the lobby then: take your activity's pitons off before you dispose the context. |
 
 - A context holds until you dispose it, from one session to the next. Request
   and dispose it on the game thread.
