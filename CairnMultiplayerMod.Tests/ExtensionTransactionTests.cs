@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using System.Threading;
 using CairnMultiplayer.Api;
 using CairnMultiplayer.Shared;
 using CairnMultiplayer.Shared.Extensions;
@@ -849,6 +851,144 @@ public sealed class ExtensionTransactionTests
         extension.RegisterCommand<int>("status", _ => { });
     }
 
+    [Fact]
+    public void TheLocalPoseIsTheClimberThemselves()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var game = new FakeGame { LocalPose = (new Vector3(1, 2, 3), 45f) };
+        bridge.Presences[1] = new PlayerPresence(1, PlayerActivity.InGame, "03_Chimney");
+        runtime.Attach(bridge);
+        runtime.AttachGame(game);
+
+        Assert.True(runtime.TryGetPlayerPose(1, out var pose));
+        Assert.Equal(new Vector3(1, 2, 3), pose.Position);
+        Assert.Equal(45f, pose.YawDegrees);
+        Assert.True(pose.FromBody);
+        Assert.False(OnAnotherThread(() => runtime.TryGetPlayerPose(1, out _)));
+    }
+
+    [Fact]
+    public void ARemotePoseFollowsTheBodyThisGameDraws()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var game = new FakeGame();
+        bridge.RemotePlayers.Add(Guest);
+        bridge.Presences[Guest.Id] = new PlayerPresence(Guest.Id, PlayerActivity.InGame, "03_Chimney");
+        bridge.SentPoses[Guest.Id] = (new Vector3(10, 0, 0), 90f);
+        game.Bodies[Guest.Id] = new Vector3(10.4f, 0, 0);
+        runtime.Attach(bridge);
+        runtime.AttachGame(game);
+
+        Assert.True(runtime.TryGetPlayerPose(Guest.Id, out var drawn));
+        Assert.Equal(new Vector3(10.4f, 0, 0), drawn.Position);
+        Assert.Equal(90f, drawn.YawDegrees);
+        Assert.True(drawn.FromBody);
+
+        game.Bodies.Clear();
+        Assert.True(runtime.TryGetPlayerPose(Guest.Id, out var sent));
+        Assert.Equal(new Vector3(10, 0, 0), sent.Position);
+        Assert.False(sent.FromBody);
+    }
+
+    [Fact]
+    public void OnlyAPlayerInGameInThisSessionHasAPose()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var game = new FakeGame { LocalPose = (Vector3.Zero, 0f) };
+        bridge.RemotePlayers.Add(Guest);
+        bridge.SentPoses[Guest.Id] = (Vector3.Zero, 0f);
+        bridge.SentPoses[9] = (Vector3.Zero, 0f);
+        bridge.Presences[1] = new PlayerPresence(1, PlayerActivity.InMenu, "MainMenu");
+        bridge.Presences[Guest.Id] = new PlayerPresence(Guest.Id, PlayerActivity.Loading, "LoadingScreen");
+        bridge.Presences[9] = new PlayerPresence(9, PlayerActivity.InGame, "03_Chimney");
+        runtime.Attach(bridge);
+        runtime.AttachGame(game);
+
+        Assert.False(runtime.TryGetPlayerPose(1, out _));
+        Assert.False(runtime.TryGetPlayerPose(Guest.Id, out _));
+        Assert.False(runtime.TryGetPlayerPose(9, out _));
+        bridge.Presences[Guest.Id] = new PlayerPresence(Guest.Id, PlayerActivity.InGame, "03_Chimney");
+        Assert.True(runtime.TryGetPlayerPose(Guest.Id, out _));
+    }
+
+    [Fact]
+    public void TheLobbyIsReadOnlyWhileConnected()
+    {
+        var runtime = HostRuntime(out var bridge);
+        bridge.Lobby = new LobbyInfo("K7Q2", LobbyMode.FreeSolo, "Free solo", LobbyWorld.Kami, 8, isPublic: false);
+
+        Assert.False(runtime.TryGetLobby(out _));
+        runtime.Attach(bridge);
+
+        Assert.True(runtime.TryGetLobby(out var lobby));
+        Assert.Equal("K7Q2", lobby.RoomCode);
+        Assert.Equal(LobbyMode.FreeSolo, lobby.Mode);
+        Assert.Equal(8, lobby.MaxPlayers);
+    }
+
+    [Fact]
+    public void TheLobbyPanelOpensThroughTheGameOnly()
+    {
+        var runtime = new ExtensionRuntime();
+        Assert.False(runtime.TryOpenLobbyPanel());
+
+        var game = new FakeGame { PanelOpens = true };
+        runtime.AttachGame(game);
+
+        Assert.True(runtime.TryOpenLobbyPanel());
+        Assert.True(runtime.IsLobbyPanelOpen);
+        Assert.False(OnAnotherThread(runtime.TryOpenLobbyPanel));
+    }
+
+    [Fact]
+    public void APresenceChangeIsReportedOnce()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var reported = new List<PlayerPresence>();
+        runtime.PlayerPresenceChanged += reported.Add;
+        runtime.Attach(bridge);
+        bridge.Presences[1] = new PlayerPresence(1, PlayerActivity.InGame, "02_Crag");
+
+        runtime.ObservePresence(1);
+        runtime.ObservePresence(1);
+        bridge.Presences[1] = new PlayerPresence(1, PlayerActivity.InGame, "05_CableCar");
+        runtime.ObservePresence(1);
+        runtime.ObservePresence(9);
+
+        Assert.Equal(new[] { "02_Crag", "05_CableCar" }, reported.Select(presence => presence.SceneName));
+        runtime.NotifyPlayerLeft(new MultiplayerPlayer(1, "Host", isLocal: true, isHost: true));
+        runtime.ObservePresence(1);
+        Assert.Equal(3, reported.Count);
+    }
+
+    private static bool OnAnotherThread(Func<bool> read)
+    {
+        bool result = false;
+        var thread = new Thread(() => result = read());
+        thread.Start();
+        thread.Join();
+        return result;
+    }
+
+    private sealed class FakeGame : IExtensionGameBridge
+    {
+        public (Vector3 Position, float Yaw)? LocalPose { get; set; }
+        public Dictionary<int, Vector3> Bodies { get; } = new();
+        public bool PanelOpens { get; set; }
+        public bool IsLobbyPanelOpen { get; private set; }
+
+        public bool TryGetLocalPose(out Vector3 position, out float yawDegrees)
+        {
+            (position, yawDegrees) = LocalPose.GetValueOrDefault();
+            return LocalPose.HasValue;
+        }
+
+        public bool TryGetRemoteBodyPosition(int playerId, out Vector3 position)
+            => Bodies.TryGetValue(playerId, out position);
+
+        public bool TryOpenLobbyPanel() => IsLobbyPanelOpen = PanelOpens;
+    }
+
     private const string OwnedExtensionId = "com.example.owned";
     private static readonly MultiplayerPlayer Guest = new(2, "Guest", isLocal: false, isHost: false);
 
@@ -916,6 +1056,23 @@ public sealed class ExtensionTransactionTests
 
         public bool TryGetPresence(int playerId, out PlayerPresence presence)
             => Presences.TryGetValue(playerId, out presence);
+
+        public Dictionary<int, (Vector3 Position, float Yaw)> SentPoses { get; } = new();
+
+        public bool TryGetSentPose(int playerId, out Vector3 position, out float yawDegrees)
+        {
+            var found = SentPoses.TryGetValue(playerId, out var sent);
+            (position, yawDegrees) = sent;
+            return found;
+        }
+
+        public LobbyInfo? Lobby { get; set; }
+
+        public bool TryGetLobby(out LobbyInfo lobby)
+        {
+            lobby = Lobby.GetValueOrDefault();
+            return Lobby.HasValue;
+        }
 
         public bool ExtensionsEnabled { get; set; } = true;
         public bool IsExtensionEnabled(string extensionId, int playerId) => ExtensionsEnabled;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using CairnMultiplayer.Api;
 using CairnMultiplayer.Shared;
 using CairnMultiplayer.Shared.Extensions;
@@ -337,6 +338,30 @@ internal sealed partial class NetworkManager
             return true;
         }
 
+        public bool TryGetSentPose(int playerId, out Vector3 position, out float yawDegrees)
+        {
+            position = default;
+            yawDegrees = 0f;
+            if (playerId == _network.LocalPlayerId || !IsKnownPlayer(playerId)) return false;
+            var remote = _network._remotePlayers[playerId];
+            if (!remote.HasPlayerFrame) return false;
+            var root = remote.PlayerFrame.Positions;
+            position = new Vector3(root[0], root[1], root[2]);
+            yawDegrees = remote.YawDeg;
+            return true;
+        }
+
+        public bool TryGetLobby(out LobbyInfo lobby)
+        {
+            lobby = default;
+            var steamLobby = _network._steamLobby;
+            if (!IsConnected || steamLobby?.IsInLobby != true) return false;
+            var rules = steamLobby.CurrentModeRules;
+            lobby = new LobbyInfo(steamLobby.CurrentRoomCode, ToLobbyMode(rules.Mode), rules.Name,
+                ToLobbyWorld(steamLobby.CurrentWorld), steamLobby.MaxMembers, steamLobby.IsPublicLobby);
+            return true;
+        }
+
         public bool IsExtensionEnabled(string extensionId, int playerId)
             => _network._enabledExtensionsByPlayer.TryGetValue(playerId, out var enabled) &&
                enabled.Contains(extensionId);
@@ -357,6 +382,23 @@ internal sealed partial class NetworkManager
             PlayerState.InGame => PlayerActivity.InGame,
             PlayerState.Bivouac => PlayerActivity.Bivouac,
             _ => PlayerActivity.Unknown,
+        };
+
+        private static LobbyMode ToLobbyMode(MultiplayerMode mode) => mode switch
+        {
+            MultiplayerMode.RopeTeam => LobbyMode.RopeTeam,
+            MultiplayerMode.FreeSolo => LobbyMode.FreeSolo,
+            MultiplayerMode.Race => LobbyMode.Race,
+            _ => LobbyMode.Other,
+        };
+
+        private static LobbyWorld ToLobbyWorld(ClimbWorld world) => world switch
+        {
+            ClimbWorld.Kami => LobbyWorld.Kami,
+            ClimbWorld.Lamu => LobbyWorld.Lamu,
+            ClimbWorld.Haken => LobbyWorld.Haken,
+            ClimbWorld.Ruka => LobbyWorld.Ruka,
+            _ => LobbyWorld.Other,
         };
 
         public void SendCommand(ClientExtensionCommand command)

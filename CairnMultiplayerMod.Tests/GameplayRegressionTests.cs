@@ -1336,6 +1336,19 @@ public sealed class GameplayRegressionTests
             return false;
         }
 
+        public bool TryGetSentPose(int playerId, out System.Numerics.Vector3 position, out float yawDegrees)
+        {
+            position = default;
+            yawDegrees = 0f;
+            return false;
+        }
+
+        public bool TryGetLobby(out LobbyInfo lobby)
+        {
+            lobby = default;
+            return false;
+        }
+
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) => Commands.Add(command.CommandId);
         public bool IsBacklogged(string extensionId) => false;

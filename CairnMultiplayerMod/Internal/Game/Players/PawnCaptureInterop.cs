@@ -132,6 +132,27 @@ internal static class PawnCaptureInterop
     /// <summary>Teleporting to a partner is safe only while Cairn reports a grounded walk state.</summary>
     public static bool IsLocalPlayerWalking() => GetLocalPawnState() == NetFrame.PawnStateType.Walking;
 
+    /// <summary>
+    /// The local climber's body root, about hip height: the first point of every frame we
+    /// send, and the point a remote ghost's body follows on the other side.
+    /// </summary>
+    internal static bool TryGetLocalBodyRoot(out Vector3 position)
+    {
+        position = default;
+        try
+        {
+            var capture = TryGetTypedPawnCapture();
+            if (!IsPlayerCaptureReady(capture)) return false;
+            position = capture.anchors.root.position;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("pawn.read-body-root", exception);
+            return false;
+        }
+    }
+
     public static NetFrame.PawnStateType GetPawnStateFromFrame(NetFrameData data)
     {
         if (!data.IsValid) return NetFrame.PawnStateType.Invalid;

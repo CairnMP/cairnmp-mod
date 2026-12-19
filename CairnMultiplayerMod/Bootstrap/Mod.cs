@@ -178,6 +178,9 @@ public partial class Mod : MelonMod
             new WeatherAdapter(),
             new WorldAdapter(), _voice, new LifeAdapter(), new SpectatorAdapter());
 
+        CairnMultiplayer.Api.MultiplayerApi.Runtime.AttachGame(
+            new ExtensionGameBridge(() => _panel.IsVisible, TryShowPanel));
+
         Rope = new RopeCoupleController(Network, _runtimeState);
         PitonRecoverySession.Bind(
             () => Network?.IsHandshakeComplete == true

@@ -73,6 +73,9 @@ All notable CairnMP changes are documented here. Releases follow
   receives it.
 - Mod API: each player can keep a value of their own, such as a status, that
   the host checks and the whole lobby sees, late joiners included.
+- Mod API: mods can read where each player stands, hear when a player's
+  activity or zone changes, read the lobby's code, mode and world, and open
+  CairnMP's lobby panel from the main menu.
 
 ### Changed
 

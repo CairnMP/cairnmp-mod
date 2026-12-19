@@ -332,16 +332,10 @@ public partial class Mod
             {
                 _panel.Hide();
             }
-            else
+            else if (!TryShowPanel())
             {
-                if (!SceneRoles.IsMainMenu(CurrentScene))
-                {
-                    LoggerInstance.Msg("[CairnMP] Multiplayer panel is only available from the main menu.");
-                    return;
-                }
-
-                _mainMenu.SuspendNativeMenu();
-                _panel.Show();
+                LoggerInstance.Msg("[CairnMP] Multiplayer panel is only available from the main menu.");
+                return;
             }
         }
 
@@ -357,6 +351,17 @@ public partial class Mod
         // to prevent any background navigation (Delete, arrows, back).
         if (_panel.IsVisible)
             InputInterop.BlockMainMenuActionMaps(allowOverlayNavigation: true);
+    }
+
+    /// <summary>Opens the multiplayer panel, from the main menu only.</summary>
+    private bool TryShowPanel()
+    {
+        if (_panel.IsVisible) return true;
+        if (!SceneRoles.IsMainMenuArea(CurrentScene)) return false;
+
+        _mainMenu.SuspendNativeMenu();
+        _panel.Show();
+        return true;
     }
 
     private static Key ParseKey(string name, Key fallback)

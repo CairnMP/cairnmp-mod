@@ -14,6 +14,8 @@ replicates what the host commits.
 > Check the version you need with `>=`, never `==`: a mod that requires exactly
 > version 1 turns itself off on version 2. `Version` is a constant, so your code
 > sees the value it was compiled against. Read the installed value with
+> `MultiplayerApi.InstalledVersion`. It is new in version 2: a mod that also
+> runs on version 1 reads it with
 > `(int)typeof(MultiplayerApi).GetField(nameof(MultiplayerApi.Version)).GetRawConstantValue()`.
 
 To start a new mod, clone the
@@ -468,6 +470,11 @@ Public fields are not serialized by the default JSON codec: use properties.
 | `LocalPlayer`, `Players` | The local player and the current roster. |
 | `TryGetPlayer(id, out player)` | One player of the roster, by ID. |
 | `TryGetPresence(id, out presence)` | What that player is doing (`InMenu`, `Loading`, `InGame`, `Bivouac`, or `Unknown`) and their scene. |
+| `PlayerPresenceChanged` | A player's activity or scene changed, the local player's included. |
+| `TryGetPlayerPose(id, out pose)` | Where that player stands and faces, on this player's screen. |
+| `TryGetLobby(out lobby)` | The lobby's room code, mode, world, size, and whether it is public. |
+| `IsLobbyPanelOpen`, `TryOpenLobbyPanel()` | Whether CairnMP's lobby panel is on screen, and opening it. |
+| `InstalledVersion` | The API version of the CairnMP installed with the game. |
 | `SessionReady` | The local player is in a session and the API can be used. |
 | `SessionEnded` | The session is over; pending commands completed as `Unavailable` and state was cleared. |
 | `PlayerJoined`, `PlayerLeft` | Roster changes. |
@@ -480,9 +487,27 @@ only. It is not a Steam ID; CairnMP never exposes Steam IDs to extensions.
 `IsSessionReady` first.
 
 `PlayerPresence.SceneName` is the gameplay scene CairnMP reports for that
-player, such as `2_Kami`. It is the last scene CairnMP recognised as gameplay,
-so it can lag behind a scene your mod loads itself. To tell players apart by
-your own mode or level, keep that in player-scoped state.
+player, such as `2_Kami`. It is the last gameplay zone that player's game
+loaded, which is not always where they stand: Cairn loads the zones around the
+climber, so two climbers side by side can report different ones. It also lags
+behind a scene your mod loads itself. Read the pose to know where a player is,
+and keep your own mode or level in an [owned state](#let-players-own-a-value).
+
+`TryGetPlayerPose` reads any player who is in game, the local one included.
+`Position` is the climber's body root, about hip height: the point CairnMP
+builds each climber's animation from, the same for every player. When
+`pose.FromBody` is true, it follows their body as your game draws it this
+frame, smooth enough for a camera to follow. While your game does not show
+them, during a load for instance, it is where their last animation frame put
+it, and `FromBody` is false. Call it on the game thread: elsewhere it returns
+false.
+
+`LobbyInfo.RoomCode` is the code friends type to join. Show it to the local
+player, and never send it anywhere: anyone who holds it can join.
+
+`TryOpenLobbyPanel` opens CairnMP's lobby panel from the main menu, as
+CairnMP's own shortcut does, and returns false anywhere else. While
+`IsLobbyPanelOpen` is true, leave keyboard and controller input to the panel.
 
 ## Safety defaults
 

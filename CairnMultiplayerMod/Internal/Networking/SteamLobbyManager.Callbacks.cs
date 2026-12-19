@@ -290,6 +290,10 @@ namespace CairnMultiplayerMod.Internal.Networking
             RaiseStartSignal(nonce, start);
         }
 
+        /// <summary>Whether the current lobby is listed in the public browser.</summary>
+        public bool IsPublicLobby
+            => IsInLobby && SafeLobbyData(CurrentLobbyId, KeyVisibility) == nameof(LobbyVisibility.Public);
+
         /// <summary>Where the current lobby climbs. Fixed when the lobby is created, like the
         /// mode, and read back from Steam for the same reason.</summary>
         public ClimbWorld CurrentWorld => IsInLobby ? ReadLobbyWorld(CurrentLobbyId) : ClimbWorld.Kami;

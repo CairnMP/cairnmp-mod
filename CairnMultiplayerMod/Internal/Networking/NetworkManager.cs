@@ -94,6 +94,7 @@ namespace CairnMultiplayerMod.Internal.Networking
 
             if (IsSteamTransportActive)
                 SendSteamPlayerState(x, y, z, yaw, sceneName, state);
+            CairnMultiplayer.Api.MultiplayerApi.Runtime.ObservePresence(LocalPlayerId);
         }
 
         public void SendPlayerFrame(NetFrameData frame)

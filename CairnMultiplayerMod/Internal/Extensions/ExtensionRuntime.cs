@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using CairnMultiplayer.Api;
@@ -22,6 +23,9 @@ internal interface IExtensionNetworkBridge
     IReadOnlyList<MultiplayerPlayer> Players { get; }
     bool TryGetPlayer(int playerId, out MultiplayerPlayer player);
     bool TryGetPresence(int playerId, out PlayerPresence presence);
+    /// <summary>The body root of a remote player's last frame, and the facing they last sent.</summary>
+    bool TryGetSentPose(int playerId, out Vector3 position, out float yawDegrees);
+    bool TryGetLobby(out LobbyInfo lobby);
     bool IsExtensionEnabled(string extensionId, int playerId);
     /// <summary>Clients are still far behind on this extension's earlier traffic.</summary>
     bool IsBacklogged(string extensionId);
@@ -33,6 +37,17 @@ internal interface IExtensionNetworkBridge
     /// <summary>To the host from a client; from the host, to every player with the extension.</summary>
     void SendStream(string extensionId, string streamId, byte[] payload);
     void ReportExtensionFailure(string extensionId, string message);
+}
+
+/// <summary>What the public API reads from the game and asks of it. Game thread only.</summary>
+internal interface IExtensionGameBridge
+{
+    /// <summary>The local climber's body root and facing.</summary>
+    bool TryGetLocalPose(out Vector3 position, out float yawDegrees);
+    /// <summary>A remote climber's body root, when this game draws it.</summary>
+    bool TryGetRemoteBodyPosition(int playerId, out Vector3 position);
+    bool IsLobbyPanelOpen { get; }
+    bool TryOpenLobbyPanel();
 }
 
 internal sealed class ExtensionRuntime
@@ -66,6 +81,8 @@ internal sealed class ExtensionRuntime
     // would throttle legitimate traffic and switch off part of the game after a hiccup.
     private readonly HashSet<string> _privilegedExtensions = new(StringComparer.Ordinal);
     private IExtensionNetworkBridge _bridge;
+    private IExtensionGameBridge _game;
+    private readonly Dictionary<int, PlayerPresence> _reportedPresences = new();
     private int _nextRequestId;
     private readonly int _mainThreadId = Environment.CurrentManagedThreadId;
     private readonly ConcurrentQueue<Func<bool>> _completionCallbacks = new();
@@ -73,7 +90,7 @@ internal sealed class ExtensionRuntime
     // Poll tasks from the game loop, rather than scheduling game code on the thread pool.
     internal void ObserveCompletion<T>(Task<T> task, Action<Task<T>> handler)
     {
-        if (Environment.CurrentManagedThreadId == _mainThreadId && task.IsCompleted)
+        if (IsOnGameThread && task.IsCompleted)
         {
             handler(task);
             return;
@@ -88,7 +105,7 @@ internal sealed class ExtensionRuntime
 
     private void DrainCompletionCallbacks()
     {
-        if (Environment.CurrentManagedThreadId != _mainThreadId)
+        if (!IsOnGameThread)
             throw new InvalidOperationException("Extension callbacks must be pumped on the game thread.");
         var count = _completionCallbacks.Count;
         for (int i = 0; i < count && _completionCallbacks.TryDequeue(out var callback); i++)
@@ -117,10 +134,42 @@ internal sealed class ExtensionRuntime
         return _bridge?.TryGetPresence(playerId, out presence) == true;
     }
 
+    internal bool TryGetPlayerPose(int playerId, out PlayerPose pose)
+    {
+        pose = default;
+        if (!IsOnGameThread || _game == null || !TryGetPlayer(playerId, out var player) ||
+            !TryGetPresence(playerId, out var presence) || presence.Activity != PlayerActivity.InGame)
+            return false;
+        if (player.IsLocal)
+        {
+            if (!_game.TryGetLocalPose(out var position, out var yaw)) return false;
+            pose = new PlayerPose(playerId, position, yaw, fromBody: true);
+            return true;
+        }
+
+        if (!_bridge.TryGetSentPose(playerId, out var sent, out var sentYaw)) return false;
+        bool fromBody = _game.TryGetRemoteBodyPosition(playerId, out var body);
+        pose = new PlayerPose(playerId, fromBody ? body : sent, sentYaw, fromBody);
+        return true;
+    }
+
+    internal bool TryGetLobby(out LobbyInfo lobby)
+    {
+        lobby = default;
+        return _bridge?.TryGetLobby(out lobby) == true;
+    }
+
+    internal bool IsLobbyPanelOpen => IsOnGameThread && _game?.IsLobbyPanelOpen == true;
+
+    internal bool TryOpenLobbyPanel() => IsOnGameThread && _game?.TryOpenLobbyPanel() == true;
+
+    private bool IsOnGameThread => Environment.CurrentManagedThreadId == _mainThreadId;
+
     internal event Action SessionReady;
     internal event Action SessionEnded;
     internal event Action<MultiplayerPlayer> PlayerJoined;
     internal event Action<MultiplayerPlayer> PlayerLeft;
+    internal event Action<PlayerPresence> PlayerPresenceChanged;
     internal event Action<string, string> ExtensionDisabled;
 
     internal MultiplayerExtension Register(ExtensionRegistration registration)
@@ -487,6 +536,27 @@ internal sealed class ExtensionRuntime
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
     }
 
+    /// <summary>Attached once at startup: the game outlives every session.</summary>
+    internal void AttachGame(IExtensionGameBridge game)
+    {
+        _game = game ?? throw new ArgumentNullException(nameof(game));
+    }
+
+    /// <summary>
+    /// Called whenever CairnMP hears a player's presence. Raises
+    /// <see cref="PlayerPresenceChanged"/> once per change of activity or scene.
+    /// </summary>
+    internal void ObservePresence(int playerId)
+    {
+        if (!TryGetPresence(playerId, out var presence)) return;
+        if (_reportedPresences.TryGetValue(playerId, out var reported) &&
+            reported.Activity == presence.Activity &&
+            string.Equals(reported.SceneName, presence.SceneName, StringComparison.Ordinal))
+            return;
+        _reportedPresences[playerId] = presence;
+        SafeInvoke(PlayerPresenceChanged, presence, "PlayerPresenceChanged");
+    }
+
     internal void NotifySessionReady() => SafeInvoke(SessionReady, "SessionReady");
 
     internal void NotifyPlayerJoined(MultiplayerPlayer player) => SafeInvoke(PlayerJoined, player, "PlayerJoined");
@@ -515,6 +585,7 @@ internal sealed class ExtensionRuntime
         }
         foreach (var stream in _streams.Values)
             stream.budget.Remove(player.Id);
+        _reportedPresences.Remove(player.Id);
         SafeInvoke(PlayerLeft, player, "PlayerLeft");
     }
 
@@ -525,7 +596,7 @@ internal sealed class ExtensionRuntime
         foreach (var pending in _pendingCommands.Values)
             pending.Completion.TrySetResult(new CommandResult(0, CommandStatus.Unavailable, "Session ended."));
         _pendingCommands.Clear();
-        if (Environment.CurrentManagedThreadId == _mainThreadId) DrainCompletionCallbacks();
+        if (IsOnGameThread) DrainCompletionCallbacks();
         foreach (var state in _states.Values)
             state.Reset();
         _officialStates.Clear();
@@ -533,6 +604,7 @@ internal sealed class ExtensionRuntime
         foreach (var stream in _streams.Values)
             stream.budget.Clear();
         _commandRates.Clear();
+        _reportedPresences.Clear();
         _extensionFailures.Clear();
         _disabledExtensions.Clear();
         SafeInvoke(SessionEnded, "SessionEnded");

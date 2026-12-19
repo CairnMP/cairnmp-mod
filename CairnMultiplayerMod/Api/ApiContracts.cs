@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 namespace CairnMultiplayer.Api;
 
@@ -82,10 +83,91 @@ public readonly struct PlayerPresence
     public PlayerActivity Activity { get; }
 
     /// <summary>
-    /// The gameplay scene CairnMP reports for this player, such as "2_Kami". It is the last
-    /// one CairnMP recognised, so it can lag behind a scene another mod loads itself.
+    /// The gameplay scene CairnMP reports for this player, such as "2_Kami": the last zone
+    /// their game loaded, which is not always where they stand. Read their pose for that.
     /// </summary>
     public string SceneName { get; }
+}
+
+/// <summary>Where a player of the session is, on this player's screen.</summary>
+public readonly struct PlayerPose
+{
+    public PlayerPose(int playerId, Vector3 position, float yawDegrees, bool fromBody)
+    {
+        PlayerId = playerId;
+        Position = position;
+        YawDegrees = yawDegrees;
+        FromBody = fromBody;
+    }
+
+    public int PlayerId { get; }
+
+    /// <summary>
+    /// The climber's body root, about hip height, in Cairn's world coordinates: the point
+    /// CairnMP builds each climber's animation from, the same for every player.
+    /// </summary>
+    public Vector3 Position { get; }
+
+    /// <summary>The way the climber faces, around the vertical axis.</summary>
+    public float YawDegrees { get; }
+
+    /// <summary>
+    /// True when <see cref="Position"/> follows the climber's body as this game draws it. False
+    /// when this game does not show their body, during a load for instance: it is then where
+    /// their last animation frame put it.
+    /// </summary>
+    public bool FromBody { get; }
+}
+
+/// <summary>The rules a lobby plays under. <see cref="Other"/> is a mode this API does not name.</summary>
+public enum LobbyMode
+{
+    Other = 0,
+    RopeTeam = 1,
+    FreeSolo = 2,
+    Race = 3,
+}
+
+/// <summary>Where a lobby climbs. <see cref="Other"/> is a destination this API does not name.</summary>
+public enum LobbyWorld
+{
+    Other = 0,
+    Kami = 1,
+    Lamu = 2,
+    Haken = 3,
+    Ruka = 4,
+}
+
+/// <summary>The CairnMP lobby the local player is in.</summary>
+public readonly struct LobbyInfo
+{
+    public LobbyInfo(string roomCode, LobbyMode mode, string modeName, LobbyWorld world, int maxPlayers,
+        bool isPublic)
+    {
+        RoomCode = roomCode ?? "";
+        Mode = mode;
+        ModeName = modeName ?? "";
+        World = world;
+        MaxPlayers = maxPlayers;
+        IsPublic = isPublic;
+    }
+
+    /// <summary>
+    /// The code friends type to join. Show it to the local player, and never send it anywhere:
+    /// anyone holding it can join the lobby.
+    /// </summary>
+    public string RoomCode { get; }
+
+    public LobbyMode Mode { get; }
+
+    /// <summary>The mode's English name, such as "Free solo".</summary>
+    public string ModeName { get; }
+
+    public LobbyWorld World { get; }
+    public int MaxPlayers { get; }
+
+    /// <summary>The lobby is listed in CairnMP's public browser.</summary>
+    public bool IsPublic { get; }
 }
 
 /// <summary>Final authoritative outcome of a command request.</summary>

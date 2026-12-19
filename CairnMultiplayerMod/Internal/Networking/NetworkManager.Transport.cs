@@ -536,6 +536,7 @@ internal sealed partial class NetworkManager
         player.State = state;
         player.LastUpdateTime = NowSeconds();
         RememberLinkPose(player, x, y, z, state);
+        CairnMultiplayer.Api.MultiplayerApi.Runtime.ObservePresence(playerId);
     }
 
     /// <summary>Moves the ghost root. Leaves the presence point the clip check reads.</summary>
