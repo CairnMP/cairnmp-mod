@@ -85,6 +85,8 @@ All notable CairnMP changes are documented here. Releases follow
   multiplayer features for the whole lobby.
 - Mod API: a command sent before the host admits the player now answers at once
   instead of timing out after 10 seconds.
+- `/tp` and `/bring` move the climber again. They answered but left everyone
+  where they stood.
 
 ## [2.9.1] — 2026-12-16 (beta)
 
