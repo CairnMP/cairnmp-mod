@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 
@@ -187,11 +188,17 @@ public static class ExtensionNegotiator
     {
         if (string.IsNullOrEmpty(displayName)) return "";
         var kept = new StringBuilder(Math.Min(displayName.Length, Protocol.MaxExtensionDisplayNameLength));
-        foreach (char c in displayName)
+        for (int i = 0; i < displayName.Length; i++)
         {
-            if (char.IsControl(c) || c == '<' || c == '>') continue;
-            if (kept.Length == Protocol.MaxExtensionDisplayNameLength) break;
-            kept.Append(c);
+            char c = displayName[i];
+            if (char.IsControl(c) || c == '<' || c == '>'
+                || char.GetUnicodeCategory(c) == UnicodeCategory.Format) continue;
+            // A character outside the basic plane takes two chars: keep both halves or neither.
+            int width = char.IsSurrogatePair(displayName, i) ? 2 : 1;
+            if (width == 1 && char.IsSurrogate(c)) continue;
+            if (kept.Length + width > Protocol.MaxExtensionDisplayNameLength) break;
+            kept.Append(displayName, i, width);
+            i += width - 1;
         }
         return kept.ToString().Trim();
     }

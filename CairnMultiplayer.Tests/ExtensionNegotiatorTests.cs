@@ -190,6 +190,7 @@ public sealed class ExtensionNegotiatorTests
     [InlineData("Custom Gym", "Custom Gym")]
     [InlineData("  <color=red>Gym</color>\n", "color=redGym/color")]
     [InlineData("\u0007\t", "")]
+    [InlineData("\u202Eevil\u200B", "evil")]
     [InlineData(null, "")]
     public void DisplayNameIsSanitizedBeforeItIsShown(string? advertised, string shown)
         => Assert.Equal(shown, ExtensionNegotiator.SanitizeDisplayName(advertised));
@@ -198,6 +199,19 @@ public sealed class ExtensionNegotiatorTests
     public void DisplayNameIsCutToTheLimit()
         => Assert.Equal(Protocol.MaxExtensionDisplayNameLength,
             ExtensionNegotiator.SanitizeDisplayName(new string('x', 500)).Length);
+
+    [Fact]
+    public void DisplayNameIsNeverCutInsideACharacter()
+    {
+        string advertised = new string('x', Protocol.MaxExtensionDisplayNameLength - 1) + "\uD83E\uDDD7";
+
+        Assert.Equal(new string('x', Protocol.MaxExtensionDisplayNameLength - 1),
+            ExtensionNegotiator.SanitizeDisplayName(advertised));
+    }
+
+    [Fact]
+    public void AHalfCharacterIsDropped()
+        => Assert.Equal("Gym", ExtensionNegotiator.SanitizeDisplayName("Gym " + (char)0xD83D));
 
     private static ExtensionManifestEntry Entry(
         string id,
