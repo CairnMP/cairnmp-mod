@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using CairnMultiplayerMod.Internal.Extensions;
@@ -52,6 +53,39 @@ public sealed class MultiplayerExtension
     /// <summary>Runs a host-originated atomic update without manufacturing a client command.</summary>
     public CommandResult Commit(Action<AuthoritativeContext> buildEffects)
         => Runtime.CommitHostEffects(this, buildEffects);
+
+    /// <summary>
+    /// Adds a line to the local player's chat, as CairnMP's own notices are. Line breaks
+    /// become spaces, and the line stops at 200 characters. Game thread only.
+    /// </summary>
+    public void AddChatLine(string text) => Runtime.AddChatLine(this, text);
+
+    /// <summary>
+    /// Adds "/name" to the local player's chat. /help lists it with its usage and description,
+    /// and Tab completes each &lt;player&gt; the usage names. <paramref name="run"/> receives
+    /// the text after the name, on the game thread. A name CairnMP or another mod has is
+    /// refused. Dispose the result to remove the command. Game thread only.
+    /// </summary>
+    public IDisposable RegisterChatCommand(string name, string usage, string description, Action<string> run)
+        => Runtime.RegisterChatCommand(this, name, usage, description, run);
+
+    /// <summary>
+    /// Shows a line at the top left of the local player's screen for <paramref name="seconds"/>.
+    /// Showing the same id again replaces it. At most 120 characters. Game thread only.
+    /// </summary>
+    public void ShowMessage(string messageId, string text, float seconds)
+        => Runtime.ShowMessage(this, messageId, text, seconds);
+
+    /// <summary>Hides a line <see cref="ShowMessage"/> put up. Game thread only.</summary>
+    public void HideMessage(string messageId) => Runtime.HideMessage(this, messageId);
+
+    /// <summary>
+    /// On the host: moves a player who is in game, the host included, as /bring does. Their
+    /// game still refuses while they climb, fall or rest in a bivouac, and tells them. True
+    /// when the host's climber moved, or the request left for another player. Game thread only.
+    /// </summary>
+    public bool TeleportPlayer(int playerId, Vector3 position, float yawDegrees)
+        => Runtime.TeleportPlayer(this, playerId, position, yawDegrees);
 }
 
 /// <summary>A typed client-to-host command.</summary>

@@ -961,6 +961,182 @@ public sealed class ExtensionTransactionTests
         Assert.Equal(3, reported.Count);
     }
 
+    private const string ScreenExtensionId = "com.example.screen";
+
+    private static (MultiplayerExtension Extension, FakeBridge Bridge, FakeGame Game) ScreenSession(bool isHost = true)
+    {
+        var runtime = new ExtensionRuntime();
+        var bridge = new FakeBridge(isHost);
+        var game = new FakeGame();
+        var extension = runtime.Register(new ExtensionRegistration(ScreenExtensionId, new Version(1, 0, 0)));
+        runtime.Attach(bridge);
+        runtime.AttachGame(game);
+        bridge.Presences[1] = new PlayerPresence(1, PlayerActivity.InGame, "03_Chimney");
+        return (extension, bridge, game);
+    }
+
+    [Fact]
+    public void AModWritesOneBoundedLineInTheChat()
+    {
+        var (extension, _, game) = ScreenSession();
+
+        extension.AddChatLine("Round\n2\u202E starts" + new string('!', 500));
+        extension.AddChatLine(" \r\n\u200B ");
+
+        var line = Assert.Single(game.ChatLines);
+        Assert.StartsWith("Round 2 starts!", line);
+        Assert.Equal(ExtensionRuntime.MaxChatLineLength, line.Length);
+    }
+
+    [Fact]
+    public void AModChatCommandRunsWithTheTextAfterItsName()
+    {
+        var (extension, _, game) = ScreenSession();
+        var received = new List<string>();
+
+        using (extension.RegisterChatCommand("/Score", "/score <player>", "Shows a\nscore.", received.Add))
+        {
+            var command = game.Commands["score"];
+            Assert.Equal("/score <player>", command.Usage);
+            Assert.Equal("Shows a score.", command.Description);
+            command.Run("Guest");
+        }
+
+        Assert.Equal(new[] { "Guest" }, received);
+        Assert.Empty(game.Commands);
+    }
+
+    [Fact]
+    public void AChatCommandThatFailsSaysSoInTheChat()
+    {
+        var (extension, bridge, game) = ScreenSession();
+        extension.RegisterChatCommand("boom", "", "", _ => throw new InvalidOperationException("broken"));
+
+        var command = game.Commands["boom"];
+        command.Run("");
+
+        Assert.Equal("/boom", command.Usage);
+        Assert.Equal(new[] { "/boom failed." }, game.ChatLines);
+        Assert.Contains("broken", Assert.Single(bridge.Failures));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/")]
+    [InlineData("two words")]
+    [InlineData("score.total")]
+    [InlineData("a-name-that-is-longer-than-32-chars")]
+    public void AChatCommandNeedsAPlainName(string name)
+    {
+        var (extension, _, game) = ScreenSession();
+
+        Assert.Throws<ArgumentException>(() => extension.RegisterChatCommand(name, "", "", _ => { }));
+        Assert.Empty(game.Commands);
+    }
+
+    [Fact]
+    public void ChatCommandsWaitForCairnMPToStart()
+    {
+        var runtime = new ExtensionRuntime();
+        var extension = runtime.Register(new ExtensionRegistration(ScreenExtensionId, new Version(1, 0, 0)));
+
+        Assert.Throws<InvalidOperationException>(() => extension.RegisterChatCommand("score", "", "", _ => { }));
+    }
+
+    [Fact]
+    public void AModMessageKeepsToItsOwnId()
+    {
+        var (extension, _, game) = ScreenSession();
+
+        extension.ShowMessage("score", "3 tops\nso far", 5f);
+        Assert.Equal("3 tops so far", game.HudMessages[ScreenExtensionId + ":score"]);
+
+        extension.HideMessage("score");
+        Assert.Empty(game.HudMessages);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void AMessageStaysAFiniteTime(float seconds)
+    {
+        var (extension, _, game) = ScreenSession();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => extension.ShowMessage("score", "3 tops", seconds));
+        Assert.Empty(game.HudMessages);
+    }
+
+    [Fact]
+    public void AMessageNeedsTextAndAnId()
+    {
+        var (extension, _, game) = ScreenSession();
+
+        Assert.Throws<ArgumentException>(() => extension.ShowMessage("score", "\u200B\n", 5f));
+        Assert.Throws<ArgumentException>(() => extension.ShowMessage("Score!", "3 tops", 5f));
+        Assert.Empty(game.HudMessages);
+    }
+
+    [Fact]
+    public void TheChatAndTheHudAreForTheGameThread()
+    {
+        var (extension, _, game) = ScreenSession();
+
+        Assert.IsType<InvalidOperationException>(ThrownOnAnotherThread(() => extension.AddChatLine("hi")));
+        Assert.IsType<InvalidOperationException>(ThrownOnAnotherThread(() => extension.ShowMessage("score", "hi", 1f)));
+        Assert.Empty(game.ChatLines);
+        Assert.Empty(game.HudMessages);
+    }
+
+    [Fact]
+    public void TheHostMovesAPlayerInGame()
+    {
+        var (extension, bridge, game) = ScreenSession();
+        bridge.RemotePlayers.Add(Guest);
+        bridge.Presences[Guest.Id] = new PlayerPresence(Guest.Id, PlayerActivity.InGame, "03_Chimney");
+        var start = new Vector3(10, 20, 30);
+
+        Assert.True(extension.TeleportPlayer(Guest.Id, start, 90f));
+        Assert.True(extension.TeleportPlayer(1, start, 90f));
+
+        Assert.Equal((Guest.Id, start, 90f), Assert.Single(bridge.Teleports));
+        Assert.Equal(start, Assert.Single(game.LocalTeleports));
+    }
+
+    [Fact]
+    public void ATeleportIsRefusedOffTheHostOrOutsideTheGame()
+    {
+        var (client, _, clientGame) = ScreenSession(isHost: false);
+        Assert.False(client.TeleportPlayer(1, Vector3.Zero, 0f));
+        Assert.Empty(clientGame.LocalTeleports);
+
+        var (extension, bridge, game) = ScreenSession();
+        bridge.RemotePlayers.Add(Guest);
+        bridge.Presences[Guest.Id] = new PlayerPresence(Guest.Id, PlayerActivity.Loading, "LoadingScreen");
+
+        Assert.False(extension.TeleportPlayer(Guest.Id, Vector3.Zero, 0f));
+        Assert.False(extension.TeleportPlayer(9, Vector3.Zero, 0f));
+        Assert.False(extension.TeleportPlayer(1, new Vector3(float.NaN, 0, 0), 0f));
+        Assert.False(extension.TeleportPlayer(1, new Vector3(1e6f, 0, 0), 0f));
+        Assert.False(OnAnotherThread(() => extension.TeleportPlayer(1, Vector3.Zero, 0f)));
+        Assert.Empty(bridge.Teleports);
+        Assert.Empty(game.LocalTeleports);
+    }
+
+    private static Exception ThrownOnAnotherThread(Action act)
+    {
+        Exception thrown = null;
+        var thread = new Thread(() =>
+        {
+            try { act(); }
+            catch (Exception ex) { thrown = ex; }
+        });
+        thread.Start();
+        thread.Join();
+        return thrown;
+    }
+
     private static bool OnAnotherThread(Func<bool> read)
     {
         bool result = false;
@@ -987,6 +1163,35 @@ public sealed class ExtensionTransactionTests
             => Bodies.TryGetValue(playerId, out position);
 
         public bool TryOpenLobbyPanel() => IsLobbyPanelOpen = PanelOpens;
+
+        public List<string> ChatLines { get; } = new();
+        public Dictionary<string, (string Usage, string Description, Action<string> Run)> Commands { get; } = new();
+        public Dictionary<string, string> HudMessages { get; } = new();
+        public bool LocalTeleportWorks { get; set; } = true;
+        public List<Vector3> LocalTeleports { get; } = new();
+
+        public void AddChatLine(string text) => ChatLines.Add(text);
+
+        public IDisposable AddChatCommand(string name, string usage, string description, Action<string> run)
+        {
+            if (!Commands.TryAdd(name, (usage, description, run)))
+                throw new InvalidOperationException($"/{name} is already registered.");
+            return new Removal(() => Commands.Remove(name));
+        }
+
+        public void ShowHudMessage(string id, string text, float seconds) => HudMessages[id] = text;
+        public void HideHudMessage(string id) => HudMessages.Remove(id);
+
+        public bool TryTeleportLocalPlayer(Vector3 position, float yawDegrees)
+        {
+            if (LocalTeleportWorks) LocalTeleports.Add(position);
+            return LocalTeleportWorks;
+        }
+
+        private sealed class Removal(Action remove) : IDisposable
+        {
+            public void Dispose() => remove();
+        }
     }
 
     private const string OwnedExtensionId = "com.example.owned";
@@ -1084,7 +1289,14 @@ public sealed class ExtensionTransactionTests
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId) => Events.Add(multiplayerEvent);
         public void SendEvent(ServerExtensionEvent multiplayerEvent, string extensionId, int playerId)
             => TargetedEvents.Add((playerId, multiplayerEvent));
+        public List<(int PlayerId, Vector3 Position, float Yaw)> Teleports { get; } = new();
+        public bool SendTeleport(int playerId, Vector3 position, float yawDegrees)
+        {
+            Teleports.Add((playerId, position, yawDegrees));
+            return true;
+        }
+        public List<string> Failures { get; } = new();
         public void BroadcastState(ServerExtensionState state, string extensionId) => States.Add(state);
-        public void ReportExtensionFailure(string extensionId, string message) { }
+        public void ReportExtensionFailure(string extensionId, string message) => Failures.Add(message);
     }
 }

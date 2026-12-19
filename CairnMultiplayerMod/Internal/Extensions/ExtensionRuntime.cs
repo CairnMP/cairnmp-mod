@@ -26,6 +26,8 @@ internal interface IExtensionNetworkBridge
     /// <summary>The body root of a remote player's last frame, and the facing they last sent.</summary>
     bool TryGetSentPose(int playerId, out Vector3 position, out float yawDegrees);
     bool TryGetLobby(out LobbyInfo lobby);
+    /// <summary>Host only: asks a remote player's game to move their climber.</summary>
+    bool SendTeleport(int playerId, Vector3 position, float yawDegrees);
     bool IsExtensionEnabled(string extensionId, int playerId);
     /// <summary>Clients are still far behind on this extension's earlier traffic.</summary>
     bool IsBacklogged(string extensionId);
@@ -48,10 +50,24 @@ internal interface IExtensionGameBridge
     bool TryGetRemoteBodyPosition(int playerId, out Vector3 position);
     bool IsLobbyPanelOpen { get; }
     bool TryOpenLobbyPanel();
+    void AddChatLine(string text);
+    /// <summary>Adds a "/name" chat command. Throws when CairnMP or another mod has the name.</summary>
+    IDisposable AddChatCommand(string name, string usage, string description, Action<string> run);
+    void ShowHudMessage(string id, string text, float seconds);
+    void HideHudMessage(string id);
+    /// <summary>Moves the local climber, when their game allows it.</summary>
+    bool TryTeleportLocalPlayer(Vector3 position, float yawDegrees);
 }
 
 internal sealed class ExtensionRuntime
 {
+    /// <summary>A mod writes one line at a time in the chat and the HUD, as CairnMP does.</summary>
+    internal const int MaxChatLineLength = 200;
+    private const int MaxHudMessageLength = 120;
+    private const int MaxChatCommandNameLength = 32;
+    private const int MaxChatCommandUsageLength = 64;
+    private const int MaxChatCommandDescriptionLength = 120;
+
     /// <summary>Bounds the host's memory and the replay a late joiner waits for.</summary>
     internal const int MaxStateBytesPerExtension = 4 * 1024 * 1024;
     private const int StreamPacketsPerSecond = 60;
@@ -164,6 +180,107 @@ internal sealed class ExtensionRuntime
     internal bool TryOpenLobbyPanel() => IsOnGameThread && _game?.TryOpenLobbyPanel() == true;
 
     private bool IsOnGameThread => Environment.CurrentManagedThreadId == _mainThreadId;
+
+    private void RequireGameThread()
+    {
+        if (!IsOnGameThread) throw new InvalidOperationException("Call this on the game thread.");
+    }
+
+    internal void AddChatLine(MultiplayerExtension extension, string text)
+    {
+        if (extension == null) throw new ArgumentNullException(nameof(extension));
+        RequireGameThread();
+        var line = ScreenText.ToLine(text, MaxChatLineLength);
+        if (line.Length > 0) _game?.AddChatLine(line);
+    }
+
+    internal IDisposable RegisterChatCommand(MultiplayerExtension extension, string name, string usage,
+        string description, Action<string> run)
+    {
+        if (extension == null) throw new ArgumentNullException(nameof(extension));
+        if (run == null) throw new ArgumentNullException(nameof(run));
+        RequireGameThread();
+        name = (name ?? "").TrimStart('/').ToLowerInvariant();
+        if (!IsChatCommandName(name))
+            throw new ArgumentException(
+                $"The chat command name '{name}' is invalid: use 1-{MaxChatCommandNameLength} ASCII letters, digits, '-' or '_'.",
+                nameof(name));
+        if (_game == null)
+            throw new InvalidOperationException(
+                "CairnMP has not started yet: register chat commands from OnLateInitializeMelon or later.");
+
+        usage = ScreenText.ToLine(usage, MaxChatCommandUsageLength);
+        var extensionId = extension.Id;
+        return _game.AddChatCommand(name, usage.Length > 0 ? usage : "/" + name,
+            ScreenText.ToLine(description, MaxChatCommandDescriptionLength),
+            args => RunChatCommand(extensionId, name, run, args));
+    }
+
+    private void RunChatCommand(string extensionId, string name, Action<string> run, string args)
+    {
+        try
+        {
+            run(args ?? "");
+        }
+        catch (Exception ex)
+        {
+            _bridge?.ReportExtensionFailure(extensionId, $"/{name} failed: {ex}");
+            _game?.AddChatLine($"/{name} failed.");
+        }
+    }
+
+    private static bool IsChatCommandName(string name)
+    {
+        if (name.Length == 0 || name.Length > MaxChatCommandNameLength) return false;
+        foreach (char c in name)
+        {
+            if ((c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_') return false;
+        }
+        return true;
+    }
+
+    internal void ShowMessage(MultiplayerExtension extension, string messageId, string text, float seconds)
+    {
+        ValidateContract(extension, "message", messageId);
+        if (!float.IsFinite(seconds) || seconds <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(seconds), "A message stays a finite number of seconds above zero.");
+        var line = ScreenText.ToLine(text, MaxHudMessageLength);
+        if (line.Length == 0) throw new ArgumentException("The message has no text to show.", nameof(text));
+        RequireGameThread();
+        _game?.ShowHudMessage(HudMessageId(extension, messageId), line, seconds);
+    }
+
+    internal void HideMessage(MultiplayerExtension extension, string messageId)
+    {
+        ValidateContract(extension, "message", messageId);
+        RequireGameThread();
+        _game?.HideHudMessage(HudMessageId(extension, messageId));
+    }
+
+    // ':' is outside the id alphabet, so no id of CairnMP's or of another mod can match.
+    private static string HudMessageId(MultiplayerExtension extension, string messageId)
+        => extension.Id + ":" + messageId;
+
+    /// <summary>
+    /// Host only. Moves a player in game: the host's own climber at once, anyone else's
+    /// through the request /bring sends. False when nothing was moved or sent.
+    /// </summary>
+    internal bool TeleportPlayer(MultiplayerExtension extension, int playerId, Vector3 position, float yawDegrees)
+    {
+        if (extension == null) throw new ArgumentNullException(nameof(extension));
+        if (!IsOnGameThread || _game == null || !IsHost || _disabledExtensions.Contains(extension.Id))
+            return false;
+        // A position can come from a player's request: a bad one is refused, never thrown, so
+        // it cannot count toward switching the mod off.
+        if (!PacketValidation.IsValidPose(position.X, position.Y, position.Z, yawDegrees) ||
+            !TryGetPlayer(playerId, out var player) ||
+            !TryGetPresence(playerId, out var presence) || presence.Activity != PlayerActivity.InGame)
+            return false;
+
+        return player.IsLocal
+            ? _game.TryTeleportLocalPlayer(position, yawDegrees)
+            : _bridge.SendTeleport(playerId, position, yawDegrees);
+    }
 
     internal event Action SessionReady;
     internal event Action SessionEnded;

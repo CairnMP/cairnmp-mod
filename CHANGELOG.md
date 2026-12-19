@@ -76,6 +76,8 @@ All notable CairnMP changes are documented here. Releases follow
 - Mod API: mods can read where each player stands, hear when a player's
   activity or zone changes, read the lobby's code, mode and world, and open
   CairnMP's lobby panel from the main menu.
+- Mod API: mods can write in the chat, add their own chat commands, show short
+  messages on screen, and, on the host, move a player as `/bring` does.
 
 ### Changed
 

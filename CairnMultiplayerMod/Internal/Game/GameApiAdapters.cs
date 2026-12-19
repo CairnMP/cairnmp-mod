@@ -181,6 +181,7 @@ internal sealed class HudAdapter : IGameHudApi
             fontSize = 18,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.UpperLeft,
+            richText = false,
         };
 
         var y = 20f;

@@ -362,6 +362,9 @@ internal sealed partial class NetworkManager
             return true;
         }
 
+        public bool SendTeleport(int playerId, Vector3 position, float yawDegrees)
+            => _network.SendTeleportToPlayer(playerId, position.X, position.Y, position.Z, yawDegrees);
+
         public bool IsExtensionEnabled(string extensionId, int playerId)
             => _network._enabledExtensionsByPlayer.TryGetValue(playerId, out var enabled) &&
                enabled.Contains(extensionId);

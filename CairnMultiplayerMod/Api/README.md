@@ -38,6 +38,8 @@ a shorter, single-file version.
 - [Stay on the game thread](#stay-on-the-game-thread)
 - [Serialize payloads](#serialize-payloads)
 - [Observe sessions and players](#observe-sessions-and-players)
+- [Talk to the local player](#talk-to-the-local-player)
+- [Move players](#move-players)
 - [Safety defaults](#safety-defaults)
 - [Live alongside CairnMP](#live-alongside-cairnmp)
 - [Checklist before you publish](#checklist-before-you-publish)
@@ -509,6 +511,61 @@ player, and never send it anywhere: anyone who holds it can join.
 CairnMP's own shortcut does, and returns false anywhere else. While
 `IsLobbyPanelOpen` is true, leave keyboard and controller input to the panel.
 
+## Talk to the local player
+
+Your mod can write in CairnMP's chat, add its own chat commands, and show short
+lines on screen. All of it stays on the local player's screen: send an event or
+replicate state to reach the others. Call these on the game thread.
+
+```csharp
+extension.AddChatLine("Round 2 starts in 10 seconds.");
+
+IDisposable scoreCommand = extension.RegisterChatCommand("score", "/score <player>",
+    "Shows a player's score.", args => ShowScore(args.Trim()));
+
+extension.ShowMessage("round", "Round 2: reach the arch first.", 5f);
+extension.HideMessage("round");
+```
+
+- `AddChatLine` writes a line as CairnMP's own notices are. Mods cannot read
+  what players type.
+- `RegisterChatCommand` adds `/score` to the chat and lists it in `/help` with
+  its usage and description. Tab completes each `<player>` of the usage. The
+  handler receives the text after the name. A name is 1 to 32 ASCII letters,
+  digits, `-` or `_`. A name CairnMP or another mod has is refused with an
+  `InvalidOperationException`. Register commands once CairnMP has started, from
+  `OnLateInitializeMelon` or later. Dispose the result to remove the command.
+- If the handler throws, the chat shows `/score failed.` and CairnMP logs the
+  exception under `[Extensions:<your id>]`.
+- `ShowMessage` shows a line at the top left of the screen for the given
+  number of seconds. Showing the same ID again replaces it. Message IDs follow
+  the contract ID rules and belong to your mod: they never reach CairnMP's
+  messages or another mod's.
+- Text shows as written: line breaks become spaces, and rich-text tags show
+  as typed. A line stops at 200 characters in the chat and 120 on screen.
+
+## Move players
+
+On the host, `TeleportPlayer` moves a player who is in game, as `/bring` does:
+
+```csharp
+// In a host command handler: move the sender once the transaction commits.
+context.AfterCommit(() => extension.TeleportPlayer(context.Sender.Id, StartLine, 90f));
+```
+
+- The host's own climber moves at once. Any other player gets the request
+  `/bring` sends. Their game still refuses while they climb, fall or rest in a
+  bivouac, and tells them in the chat.
+- It returns false off the host or the game thread, for a player who is not in
+  game, and for a position that is outside the world or not a number. A bad
+  position is refused and never thrown, so a request built from a player's
+  input cannot count toward the circuit breaker.
+- True means the host's climber moved, or the request left. It does not
+  confirm another player's move: read their pose to check.
+- A pose's `Position` is at hip height. Aimed at it, a teleport lands where
+  `/tp` would, on the other climber's spot: aim a little beside them to keep
+  the two apart.
+
 ## Safety defaults
 
 - All extension traffic goes through the host. Everything but streams is
@@ -550,9 +607,10 @@ same game objects.
   `MainMenuModeSelectElement.GetButtons` that appends to the result. Do not
   rely on button positions: CairnMP inserts its own. While the Multiplayer
   panel is open, CairnMP hides the mode-select container, your button included.
-- **Climbers.** CairnMP's remote climbers are named `MP_Ghost_<id>_<name>` and
-  carry a capsule collider. Skip them in your raycasts and object searches. The
-  local player is always `PawnManager.Instance.MCGameObject`.
+- **Climbers.** CairnMP's remote climbers are named `MP_Ghost_<id>_<name>`.
+  Their body carries the colliders Cairn's prompts use. Skip them in your
+  raycasts and object searches. The local player is always
+  `PawnManager.Instance.MCGameObject`.
 - **Input.** CairnMP sets `InputManager.disabledInputs` while its chat is open
   or the controller's `View/Share` modifier is held, and restores it afterwards.
   `F10` releases it outright.

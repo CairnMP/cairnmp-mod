@@ -1355,6 +1355,7 @@ public sealed class GameplayRegressionTests
         public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent message, string extensionId) => Events.Add(message.EventId);
         public void SendEvent(ServerExtensionEvent message, string extensionId, int playerId) { }
+        public bool SendTeleport(int playerId, System.Numerics.Vector3 position, float yawDegrees) => false;
         public void BroadcastState(ServerExtensionState state, string extensionId) { }
         public void ReportExtensionFailure(string extensionId, string message) { }
     }
