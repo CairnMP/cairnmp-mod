@@ -409,6 +409,26 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void EachFunctionAModContextTurnsOffIsDecidedWhereItIsRead()
+    {
+        var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");
+        var couple = File.ReadAllText(Path.Combine(roping, "RopeCoupleController.cs"));
+        var pitons = File.ReadAllText(Path.Combine(roping, "RopeInterop.Pitons.cs"));
+        var feature = File.ReadAllText(Path.Combine(ProjectDirectory, "Framework", "MultiplayerFeature.cs"));
+        var revive = File.ReadAllText(Path.Combine(ProjectDirectory, "Features", "ReviveFeature.cs"));
+
+        var tick = MethodBody(couple, "internal void Tick()");
+        Assert.Contains("Runtime.Context.RopeLinking", tick, StringComparison.Ordinal);
+        Assert.Contains("if (ropeLinking && !InputCaptureState.IsKeyboardCaptured)", tick, StringComparison.Ordinal);
+        Assert.Contains("if (ropeLinking) TickRopePrompt();", tick, StringComparison.Ordinal);
+        Assert.Contains("Runtime.Context.PitonSync",
+            MethodBody(pitons, "internal static void SyncPitons("), StringComparison.Ordinal);
+        Assert.Contains("ModsAllowHeldDeaths => Session.Context.HeldDeaths", feature, StringComparison.Ordinal);
+        Assert.Contains("if (!ModsAllowHeldDeaths) return false;",
+            MethodBody(revive, "private bool SomebodyCanStillHelp()"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RopeTeamDefersSavesToCairn()
     {
         var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");

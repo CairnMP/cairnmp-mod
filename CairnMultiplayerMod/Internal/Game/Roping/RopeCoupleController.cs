@@ -81,7 +81,9 @@ internal sealed class RopeCoupleController
         }
 
         var self = _network.LocalPlayerId;
-        if (!InputCaptureState.IsKeyboardCaptured)
+        // A mod's own activity can take the rope control and its prompt; the safety above stays.
+        var ropeLinking = CairnMultiplayer.Api.MultiplayerApi.Runtime.Context.RopeLinking;
+        if (ropeLinking && !InputCaptureState.IsKeyboardCaptured)
             HandleRopeClipInput();
         RopeInterop.TickSharedRope(self, _isHanging);
         if (Time.unscaledTime >= _nextRoleRefreshAt)
@@ -93,7 +95,8 @@ internal sealed class RopeCoupleController
 
         TickUnanchoredFall(self);
         RopeInterop.TickPartnerFall(_network);
-        TickRopePrompt();
+        if (ropeLinking) TickRopePrompt();
+        else RopeClipPrompt.Hide();
         RopeRoleMarks.Present(self, _headId, _tailId, RemotePlayerManager.ShowNames);
     }
 

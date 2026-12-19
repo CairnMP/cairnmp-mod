@@ -253,7 +253,8 @@ internal static partial class RopeInterop
     internal static void SyncPitons(NetworkManager network)
     {
         var lifeline = TryGetLifeline();
-        if (lifeline == null || network == null)
+        if (lifeline == null || network == null ||
+            !CairnMultiplayer.Api.MultiplayerApi.Runtime.Context.PitonSync)
         {
             PitonRecoverySession.HideTip();
             return;

@@ -78,6 +78,9 @@ All notable CairnMP changes are documented here. Releases follow
   CairnMP's lobby panel from the main menu.
 - Mod API: mods can write in the chat, add their own chat commands, show short
   messages on screen, and, on the host, move a player as `/bring` does.
+- Mod API: a mod running an activity of its own, such as a training room, can
+  turn off the rope control, held deaths and piton sharing for the local
+  player while it lasts.
 
 ### Changed
 

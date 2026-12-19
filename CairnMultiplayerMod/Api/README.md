@@ -40,6 +40,7 @@ a shorter, single-file version.
 - [Observe sessions and players](#observe-sessions-and-players)
 - [Talk to the local player](#talk-to-the-local-player)
 - [Move players](#move-players)
+- [Run an activity of your own](#run-an-activity-of-your-own)
 - [Safety defaults](#safety-defaults)
 - [Live alongside CairnMP](#live-alongside-cairnmp)
 - [Checklist before you publish](#checklist-before-you-publish)
@@ -565,6 +566,44 @@ context.AfterCommit(() => extension.TeleportPlayer(context.Sender.Id, StartLine,
 - A pose's `Position` is at hip height. Aimed at it, a teleport lands where
   `/tp` would, on the other climber's spot: aim a little beside them to keep
   the two apart.
+
+## Run an activity of your own
+
+A mod that runs an activity of its own, such as a training room or a
+mini-game, can turn some CairnMP functions off for the local player while it
+lasts:
+
+```csharp
+private IDisposable _gymContext;
+
+private void EnterGym() => _gymContext = extension.RequestContext(new SessionContext
+{
+    RopeLinking = false,
+    HeldDeaths = false,
+    PitonSync = false,
+});
+
+private void LeaveGym()
+{
+    _gymContext?.Dispose();
+    _gymContext = null;
+}
+```
+
+| Function | On, the default | Off |
+| --- | --- | --- |
+| `RopeLinking` | The rope control ties and unties the climber, and its prompt shows. | The control and its prompt do nothing. The rope's own safety, which unties a climber who leaves or dies, stays on. |
+| `HeldDeaths` | A death waits on the death screen while a teammate can still help. | The death plays out at once, as in solo, and the lobby hears the climber is out. |
+| `PitonSync` | The climber's pitons reach the lobby, and the other climbers' pitons show. | CairnMP does neither. |
+
+- A context holds until you dispose it, from one session to the next. Request
+  and dispose it on the game thread.
+- With several contexts held, by your mod or others, a function is off as soon
+  as one of them turns it off.
+- A context changes the local player's game only. If the other players' games
+  must know, share it, for instance in an [owned state](#let-players-own-a-value).
+- While the circuit breaker has your mod switched off, its contexts do not
+  count.
 
 ## Safety defaults
 

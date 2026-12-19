@@ -298,6 +298,23 @@ public sealed class GameplayRegressionTests
     }
 
     [Fact]
+    public void AModsOwnActivityPlaysADeathOutAsInSolo()
+    {
+        // A mod registers before the session, so this world is built by hand.
+        var runtime = new ExtensionRuntime();
+        var gym = runtime.Register(new ExtensionRegistration("com.example.gym", new Version(1, 0, 0)));
+        var game = new Game();
+        new FeatureHost(runtime, game, rules: () => MultiplayerModes.RopeTeam)
+            .RegisterAll(new MultiplayerFeature[] { new ReviveFeature() }, new Version(1, 0));
+        runtime.Attach(new Bridge());
+        game.PlayersImpl.InGame = new[] { 2 };
+        using var gymContext = gym.RequestContext(new SessionContext { HeldDeaths = false });
+
+        Assert.False(game.LifeImpl.ReportDeath());
+        Assert.False(game.LifeImpl.IsDown);
+    }
+
+    [Fact]
     public void ATeammateStandsTheDownedClimberBackUpOnPartialHealth()
     {
         var (runtime, host, game) = Create(new ReviveFeature(), rules: () => FaceRescue);

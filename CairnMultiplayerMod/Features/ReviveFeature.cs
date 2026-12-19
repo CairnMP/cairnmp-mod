@@ -110,6 +110,7 @@ internal sealed class ReviveFeature : MultiplayerFeature
     private bool SomebodyCanStillHelp()
     {
         if (!IsConnected) return false;
+        if (!ModsAllowHeldDeaths) return false;
         if (!ModeOffersSomethingToTheFallen) return false;
         return CountStandingTeammates() > 0;
     }

@@ -127,6 +127,23 @@ public sealed class ExtensionTransactionTests
     }
 
     [Fact]
+    public void AModTheCircuitBreakerSwitchedOffHoldsNoContextForTheRestOfTheSession()
+    {
+        var runtime = HostRuntime(out var bridge);
+        var gym = runtime.Register(new ExtensionRegistration("com.example.gym", new Version(1, 0, 0)));
+        var command = gym.RegisterCommand<int>("fail", _ => throw new InvalidOperationException("boom"));
+        runtime.Attach(bridge);
+        using var context = gym.RequestContext(new SessionContext { PitonSync = false });
+
+        for (int i = 0; i < 3; i++)
+            runtime.ExecuteHostCommand(1, Packet(command, 0));
+
+        Assert.True(runtime.Context.PitonSync);
+        runtime.Detach();
+        Assert.False(runtime.Context.PitonSync);
+    }
+
+    [Fact]
     public void PostCommitFailureCannotUndoCommittedManagedState()
     {
         var runtime = HostRuntime(out var bridge);

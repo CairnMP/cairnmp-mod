@@ -86,6 +86,13 @@ public sealed class MultiplayerExtension
     /// </summary>
     public bool TeleportPlayer(int playerId, Vector3 position, float yawDegrees)
         => Runtime.TeleportPlayer(this, playerId, position, yawDegrees);
+
+    /// <summary>
+    /// Turns CairnMP functions off for the local player while your mod runs an activity of its
+    /// own, until you dispose the result. With several contexts held, by any mods, a function
+    /// is off as soon as one of them turns it off. Request and dispose it on the game thread.
+    /// </summary>
+    public IDisposable RequestContext(SessionContext context) => Runtime.RequestContext(this, context);
 }
 
 /// <summary>A typed client-to-host command.</summary>

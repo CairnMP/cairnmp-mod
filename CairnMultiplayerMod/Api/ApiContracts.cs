@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace CairnMultiplayer.Api;
@@ -168,6 +169,49 @@ public readonly struct LobbyInfo
 
     /// <summary>The lobby is listed in CairnMP's public browser.</summary>
     public bool IsPublic { get; }
+}
+
+/// <summary>
+/// CairnMP functions a mod turns off for the local player during an activity of its own,
+/// such as a training room. Each one stays on unless a held context turns it off.
+/// </summary>
+public sealed class SessionContext
+{
+    /// <summary>
+    /// The rope control ties the local climber to a teammate and unties them, and its prompt
+    /// shows. Off, the control and the prompt do nothing. The rope's own safety, which unties
+    /// a climber who leaves or dies, stays on.
+    /// </summary>
+    public bool RopeLinking { get; init; } = true;
+
+    /// <summary>
+    /// A death waits on the death screen while a teammate can still help. Off, the local
+    /// climber's death plays out at once, as in solo, and the lobby hears they are out.
+    /// </summary>
+    public bool HeldDeaths { get; init; } = true;
+
+    /// <summary>
+    /// The local climber's pitons reach the lobby, and the other climbers' pitons show here.
+    /// Off, CairnMP does neither.
+    /// </summary>
+    public bool PitonSync { get; init; } = true;
+
+    internal static SessionContext Everything { get; } = new();
+
+    /// <summary>A function stays on only while every held context leaves it on.</summary>
+    internal static SessionContext Combine(IEnumerable<SessionContext> held)
+    {
+        bool ropeLinking = true, heldDeaths = true, pitonSync = true;
+        foreach (var context in held)
+        {
+            ropeLinking &= context.RopeLinking;
+            heldDeaths &= context.HeldDeaths;
+            pitonSync &= context.PitonSync;
+        }
+        return ropeLinking && heldDeaths && pitonSync
+            ? Everything
+            : new SessionContext { RopeLinking = ropeLinking, HeldDeaths = heldDeaths, PitonSync = pitonSync };
+    }
 }
 
 /// <summary>Final authoritative outcome of a command request.</summary>

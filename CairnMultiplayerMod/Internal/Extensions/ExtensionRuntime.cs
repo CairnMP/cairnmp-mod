@@ -98,6 +98,7 @@ internal sealed class ExtensionRuntime
     private readonly HashSet<string> _privilegedExtensions = new(StringComparer.Ordinal);
     private IExtensionNetworkBridge _bridge;
     private IExtensionGameBridge _game;
+    private readonly List<ContextHold> _contextHolds = new();
     private readonly Dictionary<int, PlayerPresence> _reportedPresences = new();
     private int _nextRequestId;
     private readonly int _mainThreadId = Environment.CurrentManagedThreadId;
@@ -180,6 +181,57 @@ internal sealed class ExtensionRuntime
     internal bool TryOpenLobbyPanel() => IsOnGameThread && _game?.TryOpenLobbyPanel() == true;
 
     private bool IsOnGameThread => Environment.CurrentManagedThreadId == _mainThreadId;
+
+    /// <summary>
+    /// What the held contexts leave on, read where CairnMP decides each function. The
+    /// contexts of a mod the circuit breaker switched off do not count.
+    /// </summary>
+    internal SessionContext Context { get; private set; } = SessionContext.Everything;
+
+    internal IDisposable RequestContext(MultiplayerExtension extension, SessionContext context)
+    {
+        if (extension == null) throw new ArgumentNullException(nameof(extension));
+        if (context == null) throw new ArgumentNullException(nameof(context));
+        RequireGameThread();
+        var hold = new ContextHold(this, extension.Id, context);
+        _contextHolds.Add(hold);
+        RecomputeContext();
+        return hold;
+    }
+
+    private void ReleaseContext(ContextHold hold)
+    {
+        RequireGameThread();
+        if (_contextHolds.Remove(hold)) RecomputeContext();
+    }
+
+    private void RecomputeContext()
+        => Context = SessionContext.Combine(_contextHolds
+            .Where(hold => !_disabledExtensions.Contains(hold.ExtensionId))
+            .Select(hold => hold.Context));
+
+    private sealed class ContextHold : IDisposable
+    {
+        private ExtensionRuntime _runtime;
+
+        internal ContextHold(ExtensionRuntime runtime, string extensionId, SessionContext context)
+        {
+            _runtime = runtime;
+            ExtensionId = extensionId;
+            Context = context;
+        }
+
+        internal string ExtensionId { get; }
+        internal SessionContext Context { get; }
+
+        public void Dispose()
+        {
+            var runtime = _runtime;
+            if (runtime == null) return;
+            runtime.ReleaseContext(this);
+            _runtime = null;
+        }
+    }
 
     private void RequireGameThread()
     {
@@ -724,6 +776,7 @@ internal sealed class ExtensionRuntime
         _reportedPresences.Clear();
         _extensionFailures.Clear();
         _disabledExtensions.Clear();
+        RecomputeContext();
         SafeInvoke(SessionEnded, "SessionEnded");
     }
 
@@ -924,6 +977,7 @@ internal sealed class ExtensionRuntime
         _bridge?.ReportExtensionFailure(extensionId,
             $"Failure {count}/{CircuitBreakerFailureThreshold}: {exception}");
         if (count < CircuitBreakerFailureThreshold || !_disabledExtensions.Add(extensionId)) return;
+        RecomputeContext();
         string reason = $"Disabled after {count} failures during this session.";
         SafeInvoke(ExtensionDisabled, extensionId, reason, "ExtensionDisabled");
         _bridge?.ReportExtensionFailure(extensionId, reason);
