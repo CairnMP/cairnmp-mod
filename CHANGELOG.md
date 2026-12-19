@@ -87,6 +87,11 @@ All notable CairnMP changes are documented here. Releases follow
   instead of timing out after 10 seconds.
 - `/tp` and `/bring` move the climber again. They answered but left everyone
   where they stood.
+- Another climber no longer leaves an invisible obstacle where they first
+  appeared.
+- The spectator camera and the Rope Team role marks follow the climber, not
+  the spot where they first appeared, and no longer stay under the world once
+  either climber has loaded a zone.
 
 ## [2.9.1] — 2026-12-16 (beta)
 
