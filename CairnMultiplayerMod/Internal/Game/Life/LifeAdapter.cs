@@ -5,7 +5,9 @@ namespace CairnMultiplayerMod.Internal.Game.Life;
 
 /// <summary>
 /// Exposes Cairn's death and revive mechanics to features. The two Harmony hooks it drives
-/// are installed once at startup and stay dormant until a feature registers here.
+/// are installed once at startup. The death screen hook stays dormant until a feature
+/// registers here. The revive prompt hook always answers in Cairn's place: Cairn's own
+/// answer asks its retired matchmaking, and only CairnMP's ghosts carry that prompt.
 /// </summary>
 internal sealed class LifeAdapter : ILifeApi
 {

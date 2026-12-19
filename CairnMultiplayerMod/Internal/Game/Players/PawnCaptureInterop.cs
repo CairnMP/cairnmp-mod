@@ -405,6 +405,8 @@ internal static class PawnCaptureInterop
             {
                 if (capture == null) continue;
                 if (capture.target != target) continue;
+                // A remote climber or Climbot is somebody else: their pose must never go out as ours.
+                if (IsOnRemoteClimber(capture)) continue;
 
                 cache = capture;
                 ModLog.Debug($"[PawnCapture] Typed {target} NetplayPawnCapture found on '{capture.gameObject.name}'");
@@ -418,6 +420,10 @@ internal static class PawnCaptureInterop
 
         return null;
     }
+
+    private static bool IsOnRemoteClimber(NetplayPawnCapture capture)
+        => capture.GetComponentInParent<NetplayRemotePlayer>() != null
+           || capture.GetComponentInParent<NetplayRemoteClimbot>() != null;
 
     public static NetFrameData ToNetFrameData(NetFrame frame)
     {
