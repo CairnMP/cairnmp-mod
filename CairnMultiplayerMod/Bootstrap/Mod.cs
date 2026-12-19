@@ -192,7 +192,6 @@ public partial class Mod : MelonMod
         BivouacEntryGatePatch.Bind(
             _hud,
             () => Network,
-            () => SceneRoles.ResolveNetworkScene(_runtimeState.CurrentScene, _runtimeState.LastGameplayScene),
             () => _runtimeState.ModeRules.Mode == MultiplayerMode.RopeTeam
                   && (Network?.IsHandshakeComplete == true
                       || Lobby.IsInLobby

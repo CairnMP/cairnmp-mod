@@ -439,6 +439,15 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void TheRestDoesNotTellCampsApartByTheLastZoneLoaded()
+    {
+        var reach = MethodBody(ReadGameSource("Bivouac", "BivouacEntryGatePatch.cs"),
+            "private static bool PartnersAreHere(");
+
+        Assert.DoesNotContain("SceneName", reach, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OnlyTheHighestClimberPlaces()
     {
         var source = ReadGameSource("Roping", "TeamPitonPlacePatch.cs");

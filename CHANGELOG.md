@@ -92,6 +92,9 @@ All notable CairnMP changes are documented here. Releases follow
 - The spectator camera and the Rope Team role marks follow the climber, not
   the spot where they first appeared, and no longer stay under the world once
   either climber has loaded a zone.
+- Rope Team: the tent no longer says "Wait for your partner." to climbers who
+  stand together at the camp but reached it from different parts of the
+  mountain.
 
 ## [2.9.1] — 2026-12-16 (beta)
 

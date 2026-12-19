@@ -25,7 +25,7 @@ public sealed class BivouacEntryPolicyTests
     {
         Assert.True(BivouacEntryPolicy.IsStillOut(PlayerState.InGame));
         Assert.False(BivouacEntryPolicy.IsAtThisCamp(
-            PlayerState.InGame, poseFresh: true, sameScene: true, inReach: false));
+            PlayerState.InGame, poseFresh: true, inReach: false));
         Assert.False(BivouacEntryPolicy.MayEnter(
             ropeTeamSession: true, othersStillOut: 1, othersAtThisCamp: 0));
     }
@@ -34,7 +34,7 @@ public sealed class BivouacEntryPolicyTests
     public void APartnerAtThisCampOpensIt()
     {
         Assert.True(BivouacEntryPolicy.IsAtThisCamp(
-            PlayerState.InGame, poseFresh: true, sameScene: true, inReach: true));
+            PlayerState.InGame, poseFresh: true, inReach: true));
         Assert.True(BivouacEntryPolicy.MayEnter(
             ropeTeamSession: true, othersStillOut: 1, othersAtThisCamp: 1));
     }
@@ -56,7 +56,7 @@ public sealed class BivouacEntryPolicyTests
     {
         Assert.True(BivouacEntryPolicy.IsStillOut(state));
         Assert.False(BivouacEntryPolicy.IsAtThisCamp(
-            state, poseFresh: true, sameScene: true, inReach: true));
+            state, poseFresh: true, inReach: true));
         Assert.False(BivouacEntryPolicy.MayEnter(
             ropeTeamSession: true, othersStillOut: 1, othersAtThisCamp: 0));
     }
@@ -69,7 +69,7 @@ public sealed class BivouacEntryPolicyTests
     }
 
     [Fact]
-    public void AStaleOrForeignPoseIsNotAtCamp()
+    public void AStalePoseIsNotAtCamp()
     {
         Assert.False(BivouacEntryPolicy.PoseIsFresh(10, 12.01));
         Assert.True(BivouacEntryPolicy.PoseIsFresh(10, 12));
@@ -77,8 +77,6 @@ public sealed class BivouacEntryPolicyTests
         Assert.False(BivouacEntryPolicy.PoseIsFresh(double.NaN, 12));
         Assert.False(BivouacEntryPolicy.PoseIsFresh(13, 12));
         Assert.False(BivouacEntryPolicy.IsAtThisCamp(
-            PlayerState.InGame, poseFresh: false, sameScene: true, inReach: true));
-        Assert.False(BivouacEntryPolicy.IsAtThisCamp(
-            PlayerState.InGame, poseFresh: true, sameScene: false, inReach: true));
+            PlayerState.InGame, poseFresh: false, inReach: true));
     }
 }
