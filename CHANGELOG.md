@@ -13,6 +13,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 | Version | Date | Channel | Highlights |
 | --- | --- | --- | --- |
+| [2.9.2](#292--2026-12-18-beta) | 2026-12-18 | Beta | No more crash at the waterfall cutscene, and `/tp` and `/bring` work again |
 | [2.9.1](#291--2026-12-16-beta) | 2026-12-16 | Beta | Rope Team tents open once every climber is at the camp |
 | [2.9.0](#290--2026-12-14-beta) | 2026-12-14 | Beta | Rope Team for up to eight climbers on Cairn's own rope |
 | [2.8.0](#280--2026-12-11-stable) | 2026-12-11 | Stable | Rope Team rebuild, controller radial menu and a redrawn multiplayer panel |
@@ -85,8 +86,6 @@ All notable CairnMP changes are documented here. Releases follow
   longer switch off that mod's multiplayer features for the whole lobby.
 - Mod API: a command sent before the host admits the player now answers at once
   instead of timing out after 10 seconds.
-- `/tp` and `/bring` move the climber again. They answered but left everyone
-  where they stood.
 - Another climber no longer leaves an invisible obstacle where they first
   appeared.
 - The spectator camera and the Rope Team role marks follow the climber, not
@@ -95,6 +94,13 @@ All notable CairnMP changes are documented here. Releases follow
 - Rope Team: the tent no longer says "Wait for your partner." to climbers who
   stand together at the camp but reached it from different parts of the
   mountain.
+
+## [2.9.2] — 2026-12-18 (beta)
+
+### Fixed
+
+- `/tp` and `/bring` move the player again, or say why they could not.
+- The game no longer crashes to the desktop when the waterfall cutscene starts.
 
 ## [2.9.1] — 2026-12-16 (beta)
 

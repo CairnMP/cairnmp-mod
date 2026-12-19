@@ -386,6 +386,29 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void ClimbotInstantHandoverStaysUnpatched()
+    {
+        // Il2CppInterop's detour reads the Nullable<int> argument as a pointer, and the
+        // waterfall cutscene's call then crashes the game.
+        var source = ReadGameSource("Roping", "ClimbotPitonRecoveryPatch.cs");
+
+        Assert.DoesNotContain("nameof(RobotPawnController.TransferPitonsInstantWithNoAnimation)", source, StringComparison.Ordinal);
+        Assert.Contains("nameof(RobotPawnController.TransferPitonsIfCloseEnough)", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TeleportStandsTheClimberWithCairnsOwnMove()
+    {
+        // Cairn's capsule move on its own returns without moving a walking climber, so /tp and
+        // /bring reported a teleport that never happened.
+        var teleport = ReadGameSource("World", "TeleportInterop.cs");
+
+        Assert.Contains("LocalPlacementInterop.TryMove(", MethodBody(teleport, "private static bool PlaceWalkingBody("), StringComparison.Ordinal);
+        Assert.DoesNotContain("TryTeleportAndMoveCapsuleFromSecurePosition", teleport, StringComparison.Ordinal);
+        Assert.DoesNotContain("transform.position =", teleport, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RopeTeamDefersSavesToCairn()
     {
         var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");

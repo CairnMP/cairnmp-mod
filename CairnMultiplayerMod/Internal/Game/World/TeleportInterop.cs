@@ -65,35 +65,27 @@ internal static unsafe class TeleportInterop
             return false;
         }
 
-        var go = LocalPlayerInterop.TryGetMCGameObject();
-        if (go == null)
-        {
-            refusedReason = "you are not in game";
-            return false;
-        }
-
         Roping.RopeInterop.DetachAllSegments();
 
         if (TryTeleportAcrossZones(position, yawDeg))
             return true;
 
-        if (PlaceWalkingBody(position, yawDeg)) return true;
+        if (PlaceWalkingBody(position, yawDeg, out var failure)) return true;
 
+        ModLog.Info($"[Teleport] Cairn refused the move: {failure}");
         refusedReason = "the walk did not take the move";
         return false;
     }
 
     /// <summary>
-    /// Moves the walking body with Cairn's own walk transition, which seats the capsule.
-    /// The capsule teleport alone does not move a climber standing on the ground.
+    /// Stands the climber on the spot with Cairn's own move, which also seats the walking
+    /// capsule. Cairn's capsule move on its own returns without moving a walking climber, and
+    /// a transform write leaves the capsule where the climber stood.
     /// </summary>
-    private static bool PlaceWalkingBody(Vector3 position, float yawDeg)
+    private static bool PlaceWalkingBody(Vector3 position, float yawDeg, out string failure)
     {
-        if (LocalPlacementInterop.TryMove(position, yawDeg, climbing: false, currentlyClimbing: false, out var failure) == null)
-        {
-            ModLog.Debug($"[Teleport] The walk refused the move: {failure}");
+        if (LocalPlacementInterop.TryMove(position, yawDeg, climbing: false, currentlyClimbing: false, out failure) == null)
             return false;
-        }
 
         ModLog.Debug($"[Teleport] Teleported local MC to ({position.x:F1}, {position.y:F1}, {position.z:F1}) yaw={yawDeg:F0}");
         return true;
@@ -222,7 +214,7 @@ internal static unsafe class TeleportInterop
 
             if (dist > TeleportStableDistance)
             {
-                PlaceWalkingBody(_teleportTarget, _teleportYaw);
+                PlaceWalkingBody(_teleportTarget, _teleportYaw, out _);
                 _teleportStableSince = -1f;
                 return;
             }
