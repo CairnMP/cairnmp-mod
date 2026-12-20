@@ -30,7 +30,7 @@ internal sealed class Broadcast<T> where T : IPacket, new()
     /// </summary>
     public void Send(T message)
     {
-        if (!_runtime.IsConnected) return;
+        if (!_runtime.IsSessionReady) return;
 
         _runtime.ObserveCompletion(_request.SendAsync(message), task =>
         {
@@ -155,7 +155,7 @@ internal sealed class HostCommand<T> where T : IPacket, new()
     /// </summary>
     public void Send(T request, Action<bool, string> onAnswer = null)
     {
-        if (!_runtime.IsConnected)
+        if (!_runtime.IsSessionReady)
         {
             Answer(onAnswer, false, "Not connected.");
             return;

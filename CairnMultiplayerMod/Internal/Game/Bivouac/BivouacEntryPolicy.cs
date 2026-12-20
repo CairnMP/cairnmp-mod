@@ -18,8 +18,12 @@ internal static class BivouacEntryPolicy
     /// <summary>Already inside does not hold the door. Everyone else in the session does.</summary>
     internal static bool IsStillOut(PlayerState state) => state != PlayerState.Bivouac;
 
-    internal static bool IsAtThisCamp(PlayerState state, bool poseFresh, bool sameScene, bool inReach)
-        => state == PlayerState.InGame && poseFresh && sameScene && inReach;
+    /// <summary>
+    /// The camp's own volume is the test. A climber's scene name is the last zone their
+    /// game streamed in, so two climbers at the same camp can report different ones.
+    /// </summary>
+    internal static bool IsAtThisCamp(PlayerState state, bool poseFresh, bool inReach)
+        => state == PlayerState.InGame && poseFresh && inReach;
 
     internal static bool PoseIsFresh(double lastUpdateSeconds, double nowSeconds)
         => double.IsFinite(lastUpdateSeconds) && double.IsFinite(nowSeconds)

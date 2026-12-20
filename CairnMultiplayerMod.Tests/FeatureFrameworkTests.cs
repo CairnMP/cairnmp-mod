@@ -761,6 +761,7 @@ public sealed class FeatureFrameworkTests : IDisposable
         internal FakeBridge(bool isHost = true) => _isHost = isHost;
 
         public bool IsConnected => true;
+        public bool IsSessionReady => true;
         public bool IsHost => _isHost;
         public int LocalPlayerId => 1;
         public int LocalPlayerReads { get; private set; }
@@ -776,10 +777,44 @@ public sealed class FeatureFrameworkTests : IDisposable
         public List<ServerExtensionEvent> Events { get; } = new();
         public List<ServerExtensionState> States { get; } = new();
 
+        public bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        {
+            foreach (var candidate in Players)
+            {
+                if (candidate.Id != playerId) continue;
+                player = candidate;
+                return true;
+            }
+            player = default;
+            return false;
+        }
+
+        public bool TryGetPresence(int playerId, out PlayerPresence presence)
+        {
+            presence = default;
+            return false;
+        }
+
+        public bool TryGetSentPose(int playerId, out System.Numerics.Vector3 position, out float yawDegrees)
+        {
+            position = default;
+            yawDegrees = 0f;
+            return false;
+        }
+
+        public bool TryGetLobby(out LobbyInfo lobby)
+        {
+            lobby = default;
+            return false;
+        }
+
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) { }
-        public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result) { }
+        public bool IsBacklogged(string extensionId) => false;
+        public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent multiplayerEvent, string extensionId) => Events.Add(multiplayerEvent);
+        public void SendEvent(ServerExtensionEvent message, string extensionId, int playerId) { }
+        public bool SendTeleport(int playerId, System.Numerics.Vector3 position, float yawDegrees) => false;
         public void BroadcastState(ServerExtensionState state, string extensionId) => States.Add(state);
         public void ReportExtensionFailure(string extensionId, string message) { }
     }

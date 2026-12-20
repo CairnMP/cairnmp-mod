@@ -99,7 +99,7 @@ public class ProtocolVersionTests
     {
         // When you bump Protocol.Version, update this value AND the release notes
         // to signal to clients that they need to update.
-        Assert.Equal(19, Protocol.Version);
+        Assert.Equal(20, Protocol.Version);
     }
 
     [Fact]
@@ -260,5 +260,117 @@ public class NetFrameDataTests
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
         Assert.Throws<InvalidDataException>(() => frame.Serialize(w));
+    }
+}
+
+public class ExtensionPacketCodecTests
+{
+    [Fact]
+    public void ManifestEntryCarriesTheDisplayName()
+    {
+        var received = RoundTrip(new ClientExtensionManifest
+        {
+            Entries = new[]
+            {
+                new ExtensionManifestEntry { Id = "com.example.gym", Version = "1.0.0", DisplayName = "Custom Gym" },
+            },
+        });
+
+        Assert.Equal("Custom Gym", Assert.Single(received.Entries).DisplayName);
+    }
+
+    [Fact]
+    public void StateChunkRoundTrips()
+    {
+        var sent = new ServerExtensionStateChunk
+        {
+            ExtensionId = "com.example.gym",
+            StateId = "layout",
+            ScopePlayerId = 7,
+            Revision = 42,
+            TotalLength = 100_000,
+            Offset = 16_384,
+            Data = new byte[] { 1, 2, 3 },
+        };
+
+        var received = RoundTrip(sent);
+
+        Assert.Equal(sent.ExtensionId, received.ExtensionId);
+        Assert.Equal(sent.StateId, received.StateId);
+        Assert.Equal(sent.ScopePlayerId, received.ScopePlayerId);
+        Assert.Equal(sent.Revision, received.Revision);
+        Assert.Equal(sent.TotalLength, received.TotalLength);
+        Assert.Equal(sent.Offset, received.Offset);
+        Assert.Equal(sent.Data, received.Data);
+    }
+
+    [Fact]
+    public void StateChunkRefusesMoreThanOneChunkOfData()
+    {
+        var oversized = new ServerExtensionStateChunk { Data = new byte[Protocol.ExtensionStateChunkBytes + 1] };
+
+        Assert.Throws<InvalidDataException>(() => RoundTrip(oversized));
+    }
+
+    [Fact]
+    public void StreamPacketsRoundTrip()
+    {
+        var fromClient = RoundTrip(new ClientExtensionStream
+        {
+            ExtensionId = "com.example.gym",
+            StreamId = "ghost",
+            Payload = new byte[] { 4, 5 },
+        });
+        var fromHost = RoundTrip(new ServerExtensionStream
+        {
+            FromPlayerId = 3,
+            ExtensionId = "com.example.gym",
+            StreamId = "ghost",
+            Payload = new byte[] { 6 },
+        });
+
+        Assert.Equal("ghost", fromClient.StreamId);
+        Assert.Equal(new byte[] { 4, 5 }, fromClient.Payload);
+        Assert.Equal(3, fromHost.FromPlayerId);
+        Assert.Equal(new byte[] { 6 }, fromHost.Payload);
+    }
+
+    [Fact]
+    public void StreamPacketsRefuseOversizedPayloads()
+    {
+        var payload = new byte[Protocol.MaxExtensionStreamPayloadBytes + 1];
+
+        Assert.Throws<InvalidDataException>(() => RoundTrip(new ClientExtensionStream { Payload = payload }));
+        Assert.Throws<InvalidDataException>(() => RoundTrip(new ServerExtensionStream { Payload = payload }));
+    }
+
+    [Fact]
+    public void StreamPacketWithLongestIdsStaysUnderTheUnreliableLimit()
+    {
+        var packet = new ServerExtensionStream
+        {
+            FromPlayerId = int.MaxValue,
+            ExtensionId = new string('a', 64),
+            StreamId = new string('b', 64),
+            Payload = new byte[Protocol.MaxExtensionStreamPayloadBytes],
+        };
+
+        // The Steam transport sends anything above 1100 bytes reliably; the frame adds a
+        // 2-byte length that the Steam payload does not carry.
+        Assert.True(PacketCodec.Frame(PacketId.ServerExtensionStream, packet).Length - 2 <= 1100);
+    }
+
+    private static T RoundTrip<T>(T packet) where T : IPacket, new()
+    {
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+        {
+            packet.Serialize(w);
+        }
+        ms.Position = 0;
+        using var r = new BinaryReader(ms, Encoding.UTF8, leaveOpen: false);
+        var received = new T();
+        received.Deserialize(r);
+        return received;
     }
 }

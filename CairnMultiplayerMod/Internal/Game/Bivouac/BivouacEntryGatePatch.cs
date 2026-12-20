@@ -26,18 +26,15 @@ internal static class BivouacEntryGatePatch
     private static float _nextHeldRestLogAt;
     private static HudAdapter _hud;
     private static Func<NetworkManager> _network;
-    private static Func<string> _localScene;
     private static Func<bool> _ropeTeamSession = () => false;
 
     internal static void Bind(
         HudAdapter hud,
         Func<NetworkManager> network,
-        Func<string> localScene,
         Func<bool> ropeTeamSession)
     {
         _hud = hud;
         _network = network ?? throw new ArgumentNullException(nameof(network));
-        _localScene = localScene ?? throw new ArgumentNullException(nameof(localScene));
         _ropeTeamSession = ropeTeamSession ?? throw new ArgumentNullException(nameof(ropeTeamSession));
     }
 
@@ -107,18 +104,17 @@ internal static class BivouacEntryGatePatch
 
             stillOut++;
             var fresh = BivouacEntryPolicy.PoseIsFresh(player.LastUpdateTime, now);
-            var sameScene = SameScene(player.SceneName);
             // Animation frames overwrite X/Y/Z with their capture root. The presence point
             // is where the climber stands, the same point the clip range reads.
             var standing = network.TryGetLinkPosition(player.Id, out var x, out var y, out var z);
-            var inReach = fresh && sameScene && standing && InReach(camp, x, y, z);
-            if (BivouacEntryPolicy.IsAtThisCamp(player.State, fresh, sameScene, inReach))
+            var inReach = fresh && standing && InReach(camp, x, y, z);
+            if (BivouacEntryPolicy.IsAtThisCamp(player.State, fresh, inReach))
             {
                 atCamp++;
                 continue;
             }
 
-            var reason = WhyAway(player, fresh, sameScene, standing, new Vector3(x, y, z));
+            var reason = WhyAway(player, fresh, standing, new Vector3(x, y, z));
             away = away == null ? reason : away + "; " + reason;
         }
 
@@ -126,12 +122,11 @@ internal static class BivouacEntryGatePatch
     }
 
     /// <summary>The first test a partner left outside fails, so a held rest can be read in the log.</summary>
-    private static string WhyAway(RemotePlayer player, bool fresh, bool sameScene, bool standing, Vector3 presence)
+    private static string WhyAway(RemotePlayer player, bool fresh, bool standing, Vector3 presence)
     {
         var who = "player " + player.Id;
         if (player.State != PlayerState.InGame) return $"{who} is {player.State}";
         if (!fresh) return $"{who} has no fresh pose";
-        if (!sameScene) return $"{who} is in scene '{player.SceneName}'";
         if (!standing) return $"{who} has no presence point";
         return LocalPlayerInterop.TryGetPose(out var local, out _)
             ? $"{who} is outside the camp, {Vector3.Distance(local, presence):0.0} m from you"
@@ -144,14 +139,6 @@ internal static class BivouacEntryGatePatch
         if (Time.unscaledTime < _nextHeldRestLogAt) return;
         _nextHeldRestLogAt = Time.unscaledTime + NoticeSeconds;
         ModLog.Info("[Bivouac] Rest held: " + away);
-    }
-
-    private static bool SameScene(string partnerScene)
-    {
-        var local = _localScene?.Invoke();
-        return !string.IsNullOrEmpty(local)
-               && !string.IsNullOrEmpty(partnerScene)
-               && string.Equals(local, partnerScene, StringComparison.Ordinal);
     }
 
     /// <summary>

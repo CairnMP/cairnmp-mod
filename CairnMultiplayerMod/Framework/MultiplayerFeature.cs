@@ -84,6 +84,12 @@ internal abstract class MultiplayerFeature
 
     protected bool IsConnected => Session.IsConnected;
 
+    /// <summary>
+    /// False while a mod runs an activity of its own in which the local climber's death plays
+    /// out at once, as in solo.
+    /// </summary>
+    protected bool ModsAllowHeldDeaths => Session.Context.HeldDeaths;
+
     /// <summary>True while a mod UI (the chat) is consuming key presses. Check it before
     /// reacting to a key, otherwise typing a message triggers your shortcut.</summary>
     protected bool KeyboardCaptured => Game.Input.IsKeyboardCaptured;

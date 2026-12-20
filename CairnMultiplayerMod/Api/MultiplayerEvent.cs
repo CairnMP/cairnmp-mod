@@ -35,7 +35,7 @@ public sealed class MultiplayerEvent<T> : IMultiplayerEventHandle
         foreach (Action<MultiplayerEventMessage<T>> subscriber in Received.GetInvocationList())
         {
             try { subscriber(message); }
-            catch (Exception ex) { _reportFailure?.Invoke($"Event subscriber failed: {ex.Message}"); }
+            catch (Exception ex) { _reportFailure?.Invoke($"Event subscriber failed: {ex}"); }
         }
     }
 }

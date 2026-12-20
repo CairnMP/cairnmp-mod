@@ -409,6 +409,44 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void EachFunctionAModContextTurnsOffIsDecidedWhereItIsRead()
+    {
+        var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");
+        var couple = File.ReadAllText(Path.Combine(roping, "RopeCoupleController.cs"));
+        var pitons = File.ReadAllText(Path.Combine(roping, "RopeInterop.Pitons.cs"));
+        var feature = File.ReadAllText(Path.Combine(ProjectDirectory, "Framework", "MultiplayerFeature.cs"));
+        var revive = File.ReadAllText(Path.Combine(ProjectDirectory, "Features", "ReviveFeature.cs"));
+
+        // Only tying in is the mod's to stop: a tied climber must always be able to untie or cut.
+        Assert.Contains("private static bool ModsAllowTying => CairnMultiplayer.Api.MultiplayerApi.Runtime.Context.RopeLinking;",
+            couple, StringComparison.Ordinal);
+        var input = MethodBody(couple, "private void HandleRopeClipInput()");
+        var untie = input.IndexOf("ReleaseClip(self, neighbour);", StringComparison.Ordinal);
+        Assert.True(untie >= 0 && untie < input.IndexOf("if (!ModsAllowTying) return;", StringComparison.Ordinal));
+        Assert.Contains("!linked && ModsAllowTying && HasClipTargetInRange()",
+            MethodBody(couple, "private void TickRopePrompt()"), StringComparison.Ordinal);
+        Assert.DoesNotContain("ModsAllowTying", MethodBody(couple, "internal void Tick()"), StringComparison.Ordinal);
+        Assert.Contains("Runtime.Context.PitonSync",
+            MethodBody(pitons, "internal static void SyncPitons("), StringComparison.Ordinal);
+        Assert.Contains("ModsAllowHeldDeaths => Session.Context.HeldDeaths", feature, StringComparison.Ordinal);
+        Assert.Contains("if (!ModsAllowHeldDeaths) return false;",
+            MethodBody(revive, "private bool SomebodyCanStillHelp()"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheChatAndTheHudShowPlayersTextAsTyped()
+    {
+        // Player names, chat lines and mods' text reach these labels: a tag in them must not
+        // resize or recolour the screen.
+        foreach (var file in new[] { "GameApiAdapters.cs", "ChatController.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(ProjectDirectory, "Internal", "Game", file));
+            Assert.Equal(Regex.Matches(source, @"new GUIStyle\(GUI\.skin").Count,
+                Regex.Matches(source, @"richText = false").Count);
+        }
+    }
+
+    [Fact]
     public void RopeTeamDefersSavesToCairn()
     {
         var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");
@@ -459,6 +497,15 @@ public sealed class ArchitectureBoundaryTests
 
         Assert.Contains("TryGetLinkPosition(player.Id", reach, StringComparison.Ordinal);
         Assert.DoesNotContain("player.X", reach, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheRestDoesNotTellCampsApartByTheLastZoneLoaded()
+    {
+        var reach = MethodBody(ReadGameSource("Bivouac", "BivouacEntryGatePatch.cs"),
+            "private static bool PartnersAreHere(");
+
+        Assert.DoesNotContain("SceneName", reach, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -23,6 +23,8 @@ namespace CairnMultiplayerMod.Internal.Networking
 
         private readonly Dictionary<int, RemotePlayer> _remotePlayers = new();
         private bool _hasLocalLinkPose;
+        private string _localSceneName = "";
+        private PlayerState _localState;
         private float _localLinkX;
         private float _localLinkY;
         private float _localLinkZ;
@@ -69,12 +71,15 @@ namespace CairnMultiplayerMod.Internal.Networking
         public void Update()
         {
             PumpSteamTransport();
+            _extensionOutbox?.Flush();
             CairnMultiplayer.Api.MultiplayerApi.Runtime.Tick();
         }
 
 
         public void SendPlayerState(float x, float y, float z, float yaw, string sceneName, PlayerState state)
         {
+            _localSceneName = sceneName ?? "";
+            _localState = state;
             if (state == PlayerState.InGame)
             {
                 _hasLocalLinkPose = true;
@@ -89,6 +94,7 @@ namespace CairnMultiplayerMod.Internal.Networking
 
             if (IsSteamTransportActive)
                 SendSteamPlayerState(x, y, z, yaw, sceneName, state);
+            CairnMultiplayer.Api.MultiplayerApi.Runtime.ObservePresence(LocalPlayerId);
         }
 
         public void SendPlayerFrame(NetFrameData frame)
@@ -183,6 +189,8 @@ namespace CairnMultiplayerMod.Internal.Networking
             IsHandshakeComplete = false;
             LocalPlayerId = 0;
             _hasLocalLinkPose = false;
+            _localSceneName = "";
+            _localState = PlayerState.Unknown;
             ServerName = null;
             LastError = null;
             _remotePlayers.Clear();

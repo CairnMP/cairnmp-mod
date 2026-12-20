@@ -57,7 +57,11 @@ internal static class RemotePlayerManager
         public List<LineRenderer> NetRopes;
         public float NextNetRopeScanAt;
 
-        public CapsuleCollider Collider;
+        /// <summary>
+        /// The point that follows the climber. Cairn's frames pose the body, never the
+        /// root, which stays where the ghost appeared.
+        /// </summary>
+        public Transform Body;
         /// <summary>The prefab's own colliders kept for the game's interaction prompts.</summary>
         public List<Collider> InteractionColliders;
         public bool PhysicsActive = true;
@@ -227,18 +231,18 @@ internal static class RemotePlayerManager
     }
 
     /// <summary>
-    /// The ghost's root transform, for anything that needs to point at a remote climber --
-    /// the spectator camera today. Only a fully built ghost qualifies: the placeholder has no
-    /// body worth watching.
+    /// The transform that follows a remote climber, for anything that needs to point at
+    /// them -- the spectator camera today. Only a fully built ghost posed in this world
+    /// qualifies: the placeholder has no body worth watching.
     /// </summary>
     internal static bool TryGetGhostTransform(int playerId, out UnityEngine.Transform ghost)
     {
         ghost = null;
         if (!_ghosts.TryGetValue(playerId, out var entry)) return false;
-        if (!entry.IsRealModel || entry.Root == null) return false;
+        if (!entry.IsRealModel || !entry.PhysicsActive || entry.Body == null) return false;
         try
         {
-            ghost = entry.Root.transform;
+            ghost = entry.Body;
             return ghost != null;
         }
         catch (Exception exception)
@@ -249,9 +253,29 @@ internal static class RemotePlayerManager
     }
 
     /// <summary>
+    /// Where this game poses a remote climber's body. A parked ghost has none, nor does one
+    /// whose body anchor fell back to its root, which stays where the ghost appeared.
+    /// </summary>
+    internal static bool TryGetPosedBodyPosition(int playerId, out Vector3 position)
+    {
+        position = default;
+        if (!TryGetGhostTransform(playerId, out var body)) return false;
+        try
+        {
+            if (body == _ghosts[playerId].Root.transform) return false;
+            position = body.position;
+            return IsClimbablePoint(position);
+        }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("remote-player.posed-body", exception);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// A point on this ghost for a mark above the climber. The floating name when it
-    /// sits near the body, otherwise the body root. A ghost parked under the world
-    /// is not a point.
+    /// sits near the body, otherwise the body. A parked ghost is not a point.
     /// </summary>
     internal static bool TryGetRoleAnchor(int playerId, out Vector3 position, out Vector3 up, out bool atName)
     {
@@ -259,21 +283,17 @@ internal static class RemotePlayerManager
         up = Vector3.up;
         atName = false;
         if (!_ghosts.TryGetValue(playerId, out var entry)) return false;
-        if (!entry.IsRealModel || entry.Root == null) return false;
+        if (!entry.IsRealModel || !entry.PhysicsActive || entry.Body == null) return false;
         try
         {
-            var root = entry.Root.transform;
-            if (root == null) return false;
-            var rootPos = root.position;
-            if (!IsClimbablePoint(rootPos)) return false;
-            var bodyUp = root.up;
-            if (bodyUp.sqrMagnitude > 1e-4f) up = bodyUp.normalized;
+            var bodyPos = entry.Body.position;
+            if (!IsClimbablePoint(bodyPos)) return false;
 
             var mesh = entry.NrpComponent != null ? entry.NrpComponent.nameMesh : null;
             if (mesh != null)
             {
                 var named = mesh.transform.position;
-                if (IsClimbablePoint(named) && (named - rootPos).sqrMagnitude <= 9f)
+                if (IsClimbablePoint(named) && (named - bodyPos).sqrMagnitude <= 9f)
                 {
                     position = named;
                     atName = true;
@@ -281,7 +301,7 @@ internal static class RemotePlayerManager
                 }
             }
 
-            position = rootPos;
+            position = bodyPos;
             return true;
         }
         catch (Exception exception)
@@ -388,11 +408,12 @@ internal static class RemotePlayerManager
             var rp = kv.Value;
             if (!ShouldApplyPose(rp, localState))
             {
-                // Loading / menu / stale peer: park the ghost far away AND take its capsule
-                // out of the physics scene, so the teleport never touches PhysX while Cairn
-                // is swapping scenes.
+                // Loading / menu / stale peer: take the ghost's colliders out of the physics
+                // scene while Cairn is swapping scenes. A placeholder is its own body and goes
+                // far away. A native ghost's root stays: moving it drags the posed body along,
+                // and nothing would bring the root back.
                 SetGhostPhysicsActive(entry, false);
-                entry.Root.transform.position = HiddenSpawnPosition;
+                if (!entry.IsRealModel) entry.Root.transform.position = HiddenSpawnPosition;
                 continue;
             }
 
@@ -796,7 +817,7 @@ internal static class RemotePlayerManager
                         catch (Exception exception) { ModLog.SuppressedException("remote-player.disable-prefab-collider", exception); }
                     }
                     var interactionColliders = RestoreInteractionColliders(go, id);
-                    var capsule = AddPlayerCollider(go);
+                    AddKinematicBody(go);
 
                     isRealModel = true;
                     ModLog.Debug($"[Ghost] Spawned native Cairn player for {id} ({name})");
@@ -809,7 +830,7 @@ internal static class RemotePlayerManager
                         Root = go,
                         NrpComponent = nrpComp,
                         IsRealModel = true,
-                        Collider = capsule,
+                        Body = FindBodyAnchor(go),
                         InteractionColliders = interactionColliders,
                     };
                 }
@@ -906,40 +927,46 @@ internal static class RemotePlayerManager
         restored.Add(collider);
     }
 
-    private static CapsuleCollider AddPlayerCollider(GameObject ghost)
+    private static void AddKinematicBody(GameObject ghost)
     {
         try
         {
-            // A collider without a Rigidbody is a STATIC actor for PhysX, and the ghost is
-            // teleported every frame. Moving a static actor forces PhysX to rebuild its
-            // static AABB tree on a worker thread; doing that while the gameplay scene is
-            // being unloaded (or while a ghost spawns mid-transition) crashes the engine
-            // inside the pruner. A kinematic Rigidbody makes the capsule a moving actor,
-            // which is the supported way to carry a collider that changes position.
-            // A prefab that already brings a body gets ours folded into it: a second
-            // AddComponent<Rigidbody> returns nothing and would leave the capsule out.
+            // A collider without a Rigidbody is a STATIC actor for PhysX, and the interaction
+            // colliders ride on a body Cairn moves every frame. Moving a static actor forces
+            // PhysX to rebuild its static AABB tree on a worker thread; doing that while the
+            // gameplay scene is being unloaded (or while a ghost spawns mid-transition) crashes
+            // the engine inside the pruner. A kinematic Rigidbody makes them parts of a moving
+            // actor, which is the supported way to carry colliders that change position.
+            // A prefab that already brings a body is reused: a second AddComponent<Rigidbody>
+            // returns nothing.
             var body = ghost.GetComponent<Rigidbody>() ?? ghost.AddComponent<Rigidbody>();
             body.isKinematic = true;
             body.useGravity = false;
             body.interpolation = RigidbodyInterpolation.None;
             body.collisionDetectionMode = CollisionDetectionMode.Discrete;
-
-            var col = ghost.AddComponent<CapsuleCollider>();
-            col.center = new Vector3(0f, 0.9f, 0f);
-            col.radius = 0.3f;
-            col.height = 1.8f;
-            col.direction = 1;
-            return col;
         }
         catch (Exception ex)
         {
-            ModLog.Warning($"[Ghost] AddPlayerCollider failed: {ex.Message}");
-            return null;
+            ModLog.Warning($"[Ghost] AddKinematicBody failed: {ex.Message}");
         }
     }
 
+    /// <summary>The interaction provider rides on the posed body. Without one, the root.</summary>
+    private static Transform FindBodyAnchor(GameObject ghost)
+    {
+        try
+        {
+            var provider = ghost.GetComponentInChildren<NetplayRemotePlayerInteractionProvider>(true);
+            if (provider != null) return provider.transform;
+        }
+        catch (Exception exception) { ModLog.SuppressedException("remote-player.resolve-body-anchor", exception); }
+
+        ModLog.Warning("[Ghost] No interaction provider on the ghost: marks and the spectator camera follow its root.");
+        return ghost.transform;
+    }
+
     /// <summary>
-    /// Keeps the ghost's capsule out of the physics scene whenever the ghost is not being
+    /// Keeps the ghost's colliders out of the physics scene whenever the ghost is not being
     /// posed. Ghosts are DontDestroyOnLoad, so without this their actors stay registered
     /// while Cairn tears the gameplay scene (and its physics scene) down.
     /// </summary>
@@ -953,9 +980,6 @@ internal static class RemotePlayerManager
                 foreach (var collider in entry.InteractionColliders)
                     if (collider != null) collider.enabled = active;
 
-            if (entry.Collider == null) return;
-
-            entry.Collider.enabled = active;
             entry.PhysicsActive = active;
         }
         catch (Exception exception) { ModLog.SuppressedException("remote-player.toggle-ghost-physics", exception); }

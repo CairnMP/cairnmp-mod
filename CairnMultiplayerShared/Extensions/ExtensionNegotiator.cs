@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 
 namespace CairnMultiplayer.Shared.Extensions;
 
@@ -48,7 +50,7 @@ public static class ExtensionNegotiator
             {
                 if (hostEntry.Required)
                     return ExtensionNegotiationResult.Reject(
-                        $"Required extension '{pair.Key}' is missing on the client.");
+                        $"This lobby needs the mod {DescribeWithVersion(hostEntry)}. Install it, then join again.");
                 continue;
             }
 
@@ -67,7 +69,7 @@ public static class ExtensionNegotiator
             if (pair.Value.Required && !host.ContainsKey(pair.Key))
             {
                 return ExtensionNegotiationResult.Reject(
-                    $"Client-required extension '{pair.Key}' is missing on the host.");
+                    $"The host does not have the mod {Describe(pair.Value)}, which your game requires.");
             }
         }
 
@@ -144,7 +146,7 @@ public static class ExtensionNegotiator
 
         if (!Accepts(host, clientVersion) || !Accepts(client, hostVersion))
         {
-            reason = $"Extension '{host.Id}' is incompatible: host {host.Version}, client {client.Version}.";
+            reason = $"The mod {Describe(host)} does not match: the host has {host.Version}, you have {client.Version}.";
             return false;
         }
 
@@ -156,8 +158,62 @@ public static class ExtensionNegotiator
     {
         TryParseBound(consumer.MinimumPeerVersion, out var minimum);
         TryParseBound(consumer.MaximumPeerVersion, out var maximum);
-        return (minimum == null || peerVersion >= minimum) &&
-               (maximum == null || peerVersion <= maximum);
+        return (minimum == null || CompareToBound(peerVersion, minimum) >= 0) &&
+               (maximum == null || CompareToBound(peerVersion, maximum) <= 0);
+    }
+
+    /// <summary>
+    /// Compares only the components the bound spells out, reading a missing component of the
+    /// peer as 0. A maximum of "1.9" thus accepts every 1.9.x, and a minimum of "1.2" is 1.2.0.
+    /// System.Version alone would rank 1.9.0 above 1.9 and reject it.
+    /// </summary>
+    private static int CompareToBound(Version peer, Version bound)
+    {
+        int[] peerParts = { peer.Major, peer.Minor, peer.Build, peer.Revision };
+        int[] boundParts = { bound.Major, bound.Minor, bound.Build, bound.Revision };
+        for (int i = 0; i < boundParts.Length && boundParts[i] >= 0; i++)
+        {
+            int comparison = Math.Max(peerParts[i], 0).CompareTo(boundParts[i]);
+            if (comparison != 0) return comparison;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// The display name a peer advertised, made safe to show: no control characters, no
+    /// angle brackets the UI would read as rich text, and at most
+    /// <see cref="Protocol.MaxExtensionDisplayNameLength"/> characters. Empty when none is left.
+    /// </summary>
+    public static string SanitizeDisplayName(string? displayName)
+    {
+        if (string.IsNullOrEmpty(displayName)) return "";
+        var kept = new StringBuilder(Math.Min(displayName.Length, Protocol.MaxExtensionDisplayNameLength));
+        for (int i = 0; i < displayName.Length; i++)
+        {
+            char c = displayName[i];
+            if (char.IsControl(c) || c == '<' || c == '>'
+                || char.GetUnicodeCategory(c) == UnicodeCategory.Format) continue;
+            // A character outside the basic plane takes two chars: keep both halves or neither.
+            int width = char.IsSurrogatePair(displayName, i) ? 2 : 1;
+            if (width == 1 && char.IsSurrogate(c)) continue;
+            if (kept.Length + width > Protocol.MaxExtensionDisplayNameLength) break;
+            kept.Append(displayName, i, width);
+            i += width - 1;
+        }
+        return kept.ToString().Trim();
+    }
+
+    // 'Custom Gym' (com.example.gym), or 'com.example.gym' when the mod has no display name.
+    private static string Describe(ExtensionManifestEntry entry)
+    {
+        string name = SanitizeDisplayName(entry.DisplayName);
+        return name.Length == 0 ? $"'{entry.Id}'" : $"'{name}' ({entry.Id})";
+    }
+
+    private static string DescribeWithVersion(ExtensionManifestEntry entry)
+    {
+        string name = SanitizeDisplayName(entry.DisplayName);
+        return name.Length == 0 ? $"'{entry.Id}' ({entry.Version})" : $"'{name}' ({entry.Id} {entry.Version})";
     }
 
     private static bool TryParseBound(string value, out Version? version)

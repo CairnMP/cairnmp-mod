@@ -40,6 +40,12 @@ internal sealed partial class NetworkManager
             case PacketId.ServerExtensionState:
                 HandleExtensionState(reader);
                 break;
+            case PacketId.ServerExtensionStateChunk:
+                HandleExtensionStateChunk(reader);
+                break;
+            case PacketId.ServerExtensionStream:
+                HandleExtensionStream(reader);
+                break;
             case PacketId.ServerExtensionPeerStatus:
                 HandleExtensionPeerStatus(reader);
                 break;

@@ -30,6 +30,19 @@ public sealed class GameplayRegressionTests
     }
 
     [Fact]
+    public void OnlyAModsChatCommandOpensTheChatOutsideASession()
+    {
+        var chat = new ChatAdapter(() => null);
+        chat.AddCommand("recap", "/recap", "CairnMP's own", _ => { });
+        Assert.False(chat.HasModCommands);
+
+        var probe = chat.AddModCommand("probe", "/probe", "A mod's", _ => { });
+        Assert.True(chat.HasModCommands);
+        probe.Dispose();
+        Assert.False(chat.HasModCommands);
+    }
+
+    [Fact]
     public void ItemOfferRejectsMultilineDisplayName()
     {
         var (runtime, _, _) = Create(new ShareItemsFeature());
@@ -295,6 +308,23 @@ public sealed class GameplayRegressionTests
         host.Tick(FeaturePhase.Always);
         Assert.False(game.LifeImpl.RunEnded);
         Assert.True(game.LifeImpl.IsDown);
+    }
+
+    [Fact]
+    public void AModsOwnActivityPlaysADeathOutAsInSolo()
+    {
+        // A mod registers before the session, so this world is built by hand.
+        var runtime = new ExtensionRuntime();
+        var gym = runtime.Register(new ExtensionRegistration("com.example.gym", new Version(1, 0, 0)));
+        var game = new Game();
+        new FeatureHost(runtime, game, rules: () => MultiplayerModes.RopeTeam)
+            .RegisterAll(new MultiplayerFeature[] { new ReviveFeature() }, new Version(1, 0));
+        runtime.Attach(new Bridge());
+        game.PlayersImpl.InGame = new[] { 2 };
+        using var gymContext = gym.RequestContext(new SessionContext { HeldDeaths = false });
+
+        Assert.False(game.LifeImpl.ReportDeath());
+        Assert.False(game.LifeImpl.IsDown);
     }
 
     [Fact]
@@ -1309,6 +1339,7 @@ public sealed class GameplayRegressionTests
         /// <summary>Every command a client sent to the host, by command id.</summary>
         internal readonly List<string> Commands = new();
         public bool IsConnected => true;
+        public bool IsSessionReady => true;
         public bool IsHost { get; }
         public int LocalPlayerId => 1;
         public MultiplayerPlayer LocalPlayer => new(1, "Host", true, IsHost);
@@ -1316,10 +1347,45 @@ public sealed class GameplayRegressionTests
         internal readonly List<MultiplayerPlayer> Others = new();
         public IReadOnlyList<MultiplayerPlayer> Players
             => new[] { LocalPlayer, new MultiplayerPlayer(2, "Guest", false, !IsHost) }.Concat(Others).ToArray();
+
+        public bool TryGetPlayer(int playerId, out MultiplayerPlayer player)
+        {
+            foreach (var candidate in Players)
+            {
+                if (candidate.Id != playerId) continue;
+                player = candidate;
+                return true;
+            }
+            player = default;
+            return false;
+        }
+
+        public bool TryGetPresence(int playerId, out PlayerPresence presence)
+        {
+            presence = default;
+            return false;
+        }
+
+        public bool TryGetSentPose(int playerId, out System.Numerics.Vector3 position, out float yawDegrees)
+        {
+            position = default;
+            yawDegrees = 0f;
+            return false;
+        }
+
+        public bool TryGetLobby(out LobbyInfo lobby)
+        {
+            lobby = default;
+            return false;
+        }
+
         public bool IsExtensionEnabled(string extensionId, int playerId) => true;
         public void SendCommand(ClientExtensionCommand command) => Commands.Add(command.CommandId);
-        public void SendCommandResult(int targetPlayerId, ServerExtensionCommandResult result) { }
+        public bool IsBacklogged(string extensionId) => false;
+        public void SendStream(string extensionId, string streamId, byte[] payload) { }
         public void BroadcastEvent(ServerExtensionEvent message, string extensionId) => Events.Add(message.EventId);
+        public void SendEvent(ServerExtensionEvent message, string extensionId, int playerId) { }
+        public bool SendTeleport(int playerId, System.Numerics.Vector3 position, float yawDegrees) => false;
         public void BroadcastState(ServerExtensionState state, string extensionId) { }
         public void ReportExtensionFailure(string extensionId, string message) { }
     }

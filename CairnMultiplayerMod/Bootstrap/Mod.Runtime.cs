@@ -206,11 +206,12 @@ public partial class Mod
         if (_multiplayerModeActive && ModControllerInput.PressedThisFrame is { } pressedShortcut)
             _game?.Hud.ShowMessage("controller-shortcut", ControllerShortcutBindings.FeedbackFor(pressedShortcut, ControllerPreferences.UseRadialMenu), 1.5f);
 
-        if (_multiplayerModeActive)
+        using (Measure(PerformanceArea.Ui))
         {
-            using var performance = Measure(PerformanceArea.Ui);
+            // Mods' screen lines run their course outside a session too. CairnMP clears its
+            // own when a session ends.
             _hud?.Tick();
-            _inventory?.Tick();
+            if (_multiplayerModeActive) _inventory?.Tick();
         }
 
         // PANIC failsafe (F10): force-unblock the game's inputs whatever the state. Read
@@ -250,6 +251,14 @@ public partial class Mod
         // Features that must keep running whatever the state (input, HUD upkeep) — placed
         // before the bivouac early-return, like the other always-on ticks below.
         using (Measure(PerformanceArea.Features)) Features.Tick(FeaturePhase.Always);
+
+        // Outside a session the chat feature is off, but mods still write in the chat and
+        // type their commands there, so the core keeps it running, F10 included.
+        if (!_multiplayerModeActive)
+        {
+            if (panicPressed) _game.Chat.ForceClose();
+            _game.Chat.Tick();
+        }
 
         // Name toggle (N) — placed BEFORE the bivouac/photo suspension return so it stays
         // reachable in photo mode (where gameplay is suspended).
@@ -332,16 +341,10 @@ public partial class Mod
             {
                 _panel.Hide();
             }
-            else
+            else if (!TryShowPanel())
             {
-                if (!SceneRoles.IsMainMenu(CurrentScene))
-                {
-                    LoggerInstance.Msg("[CairnMP] Multiplayer panel is only available from the main menu.");
-                    return;
-                }
-
-                _mainMenu.SuspendNativeMenu();
-                _panel.Show();
+                LoggerInstance.Msg("[CairnMP] Multiplayer panel is only available from the main menu.");
+                return;
             }
         }
 
@@ -357,6 +360,17 @@ public partial class Mod
         // to prevent any background navigation (Delete, arrows, back).
         if (_panel.IsVisible)
             InputInterop.BlockMainMenuActionMaps(allowOverlayNavigation: true);
+    }
+
+    /// <summary>Opens the multiplayer panel, from the main menu only.</summary>
+    private bool TryShowPanel()
+    {
+        if (_panel.IsVisible) return true;
+        if (!SceneRoles.IsMainMenuArea(CurrentScene)) return false;
+
+        _mainMenu.SuspendNativeMenu();
+        _panel.Show();
+        return true;
     }
 
     private static Key ParseKey(string name, Key fallback)
@@ -434,8 +448,8 @@ public partial class Mod
         using var performance = Measure(PerformanceArea.Ui);
         _panel?.OnGUI();
         Features?.DrawHud();
-        if (_multiplayerModeActive)
-            _hud?.Draw();
+        if (!_multiplayerModeActive) _game?.Chat.Draw();
+        _hud?.Draw();
         if (_voice != null && _voice.TryGetShortcutGuideRect(out var guideRect))
             ShortcutGuideView.Draw(guideRect, ShortcutGuide.Columns(ControllerPreferences.UseRadialMenu,
                 _connectKey.ToString(), _disconnectKey.ToString(), CairnMultiplayerMod.Internal.Game.Voice.VoicePreferences.PushToTalkKey.Value));

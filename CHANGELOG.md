@@ -54,6 +54,65 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- Mod API: version 2 adds `Send` with a callback that runs on the game thread,
+  `IsSessionReady`, player lookup by ID, each player's activity and scene, and
+  `Get`, `GetForPlayer` and `PlayerValues` on replicated state. Mods built for
+  version 1 keep working.
+- Mod API: a mod can share a value of up to 1 MiB with the lobby, such as a
+  whole level layout. It reaches each player, late joiners included, in pieces
+  that leave room for the climbers' own sync.
+- Mod API: mods can stream values many times a second, such as a position, to
+  the other players.
+- Mod API: a mod can give itself a display name, which players read when they
+  cannot join because of it.
+- Mod API: the host can send an event to one player or a few, and nobody else
+  receives it.
+- Mod API: each player can keep a value of their own, such as a status, that
+  the host checks and the whole lobby sees, late joiners included.
+- Mod API: mods can read where each player stands, hear when a player's
+  activity or zone changes, read the lobby's code, mode and world, and open
+  CairnMP's lobby panel from the main menu.
+- Mod API: mods can write in the chat, add their own chat commands, show short
+  messages on screen, in a session or in solo, and, on the host, move a player
+  as `/bring` does.
+- Mod API: a mod running an activity of its own, such as a training room, can
+  stop the local player tying in, and turn off held deaths and piton sharing
+  for them, while it lasts. Untying and cutting the rope keep working.
+
+### Changed
+
+- The lobby protocol goes from 19 to **20**. Every lobby member must update.
+- A player who cannot join because of a mod now reads which mod is missing or
+  does not match, and which versions each side has.
+- Mod API: a version bound compares only the components it spells out, so a
+  maximum of `1.9` accepts every `1.9.x`.
+- Mod API: a command whose request does not decode, or decodes to `null`, is
+  refused before the handler runs.
+
+### Fixed
+
+- Another mod can no longer stop CairnMP from starting by registering one of its
+  reserved `cairnmp` IDs.
+- A player sending malformed requests, values a mod's check cannot read, or
+  filling a mod's shared state, can no longer switch off that mod's
+  multiplayer features for the whole lobby.
+- Mod API: a command sent before the host admits the player now answers at once
+  instead of timing out after 10 seconds.
+- Another climber no longer leaves an invisible obstacle where they first
+  appeared.
+- The spectator camera and the Rope Team role marks follow the climber, not
+  the spot where they first appeared, and no longer stay under the world once
+  either climber has loaded a zone.
+- Rope Team: the tent no longer says "Wait for your partner." to climbers who
+  stand together at the camp but reached it from different parts of the
+  mountain.
+- Race and ascent standings show player names as typed: a name with formatting
+  tags no longer resizes or recolours the table.
+
 ## [2.9.2] — 2026-12-18 (beta)
 
 ### Fixed
