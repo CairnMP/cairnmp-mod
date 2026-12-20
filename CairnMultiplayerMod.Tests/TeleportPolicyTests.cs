@@ -114,6 +114,17 @@ public sealed class TeleportPolicyTests
     public void TheScreenComesBackEvenWhileTheCameraStillMoves()
         => Assert.True(TeleportPolicy.ShouldReveal(TeleportPolicy.MaxHoldSeconds, 0));
 
+    [Fact]
+    public void TheScreenComesBackOnlyOnceCairnsFadeToBlackHasEnded()
+    {
+        Assert.False(TeleportPolicy.CanUncover(0f, fadeToBlackRunning: true));
+        Assert.True(TeleportPolicy.CanUncover(0f, fadeToBlackRunning: false));
+    }
+
+    [Fact]
+    public void AFadeToBlackThatNeverEndsStillLetsTheScreenComeBack()
+        => Assert.True(TeleportPolicy.CanUncover(TeleportPolicy.MaxDarkWaitSeconds, fadeToBlackRunning: true));
+
     private static void AssertOffsets((float X, float Z)[] actual, params (float X, float Z)[] expected)
     {
         Assert.Equal(expected.Length, actual.Length);

@@ -14,7 +14,7 @@ internal static class TeleportFade
 {
     private const string CallerName = "CairnMP";
 
-    private enum Phase { Idle, Darkening, Holding }
+    private enum Phase { Idle, Darkening, Holding, Uncovering }
 
     private static Phase _phase;
     private static float _phaseStartedAt;
@@ -64,6 +64,12 @@ internal static class TeleportFade
                 return;
             }
 
+            if (_phase == Phase.Uncovering)
+            {
+                if (TeleportPolicy.CanUncover(seconds, ScreenBusy())) Uncover();
+                return;
+            }
+
             var camera = CameraPosition();
             _stillCameraFrames = (camera - _lastCameraPosition).magnitude < TeleportPolicy.StillCameraMeters
                 ? _stillCameraFrames + 1
@@ -92,10 +98,20 @@ internal static class TeleportFade
         Enter(Phase.Holding);
     }
 
+    /// <summary>
+    /// Cairn drops a hide that arrives while its fade to black still runs, and the screen then
+    /// stays black: a climber who grabbed the wall in the frame the screen went dark was left
+    /// blind. The screen comes back once that fade has ended.
+    /// </summary>
     private static void Reveal()
     {
-        _phase = Phase.Idle;
         _onCancelled = null;
+        Enter(Phase.Uncovering);
+    }
+
+    private static void Uncover()
+    {
+        _phase = Phase.Idle;
         try { TryGetScreen()?.Hide(BlackScreen.FadeType.Simple, TeleportPolicy.FadeInSeconds, CallerName, false); }
         catch (Exception exception) { ModLog.SuppressedException("teleport.fade-in", exception); }
     }
@@ -114,6 +130,17 @@ internal static class TeleportFade
         {
             ModLog.SuppressedException("teleport.fade-alpha", exception);
             return 1f;
+        }
+    }
+
+    /// <summary>An unreadable screen counts as idle, so it is told to come back rather than left black.</summary>
+    private static bool ScreenBusy()
+    {
+        try { return TryGetScreen()?.IsInProgress() ?? false; }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("teleport.fade-busy", exception);
+            return false;
         }
     }
 

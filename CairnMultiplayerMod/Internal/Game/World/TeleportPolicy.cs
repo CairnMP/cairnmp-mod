@@ -75,7 +75,10 @@ internal static class TeleportPolicy
     /// <summary>The screen's opacity from which it counts as black.</summary>
     internal const float BlackAlpha = 0.99f;
 
-    /// <summary>A fade that never reaches black still moves the climber after this long.</summary>
+    /// <summary>
+    /// The longest wait on Cairn's fade to black: past it, the climber moves even if the
+    /// screen is not black yet, and the screen comes back even if that fade has not ended.
+    /// </summary>
     internal const float MaxDarkWaitSeconds = 1f;
 
     /// <summary>The screen stays black at least this long: the camera may not have set off yet.</summary>
@@ -96,4 +99,8 @@ internal static class TeleportPolicy
     internal static bool ShouldReveal(float secondsHolding, int stillCameraFrames)
         => secondsHolding >= MaxHoldSeconds
            || (secondsHolding >= MinHoldSeconds && stillCameraFrames >= StillCameraFrames);
+
+    /// <summary>True once the screen may be told to come back: Cairn's fade to black has ended.</summary>
+    internal static bool CanUncover(float secondsWaiting, bool fadeToBlackRunning)
+        => !fadeToBlackRunning || secondsWaiting >= MaxDarkWaitSeconds;
 }
