@@ -9,9 +9,15 @@ namespace CairnMultiplayerMod.Internal.Game.World;
 /// <summary>Finds where a teleported climber stands: on the floor, beside the climber they join.</summary>
 internal static class TeleportLandingInterop
 {
-    private const float FloorProbeAboveMeters = 1f;
-    private const float FloorProbeDepthMeters = 3f;
+    /// <summary>How far above the point the floor search starts, unless a roof is closer.</summary>
+    private const float FloorProbeAboveMeters = 0.5f;
+    private const float RoofClearanceMeters = 0.02f;
+    private const float FloorProbeDepthMeters = 3.5f;
     private const float BesideCheckHeightMeters = 1f;
+
+    /// <summary>The walking capsule's size, as Cairn reports it, for when it cannot be read.</summary>
+    private const float ClimberRadiusMeters = 0.2f;
+    private const float ClimberHeightMeters = 1f;
 
     /// <summary>
     /// Cairn's layers a climber stands on. The physics matrix cannot say: read through
@@ -35,7 +41,8 @@ internal static class TeleportLandingInterop
         {
             var spot = new Vector3(floor.x + x, floor.y, floor.z + z);
             if (IsBlocked(floor + chest, spot + chest, self)) continue;
-            if (TryFindFloor(spot, out var besideFloor) && TeleportPolicy.IsSameFooting(floor.y, besideFloor.y))
+            if (TryFindFloor(spot, out var besideFloor) && TeleportPolicy.IsSameFooting(floor.y, besideFloor.y)
+                && Fits(besideFloor, self))
                 return besideFloor;
         }
 
@@ -55,8 +62,9 @@ internal static class TeleportLandingInterop
         try
         {
             var self = LocalClimber();
-            var hits = Physics.RaycastAll(point + Vector3.up * FloorProbeAboveMeters, Vector3.down,
-                FloorProbeAboveMeters + FloorProbeDepthMeters, mask, QueryTriggerInteraction.Ignore);
+            var above = RoomAbove(point, mask, self);
+            var hits = Physics.RaycastAll(point + Vector3.up * above, Vector3.down,
+                above + FloorProbeDepthMeters, mask, QueryTriggerInteraction.Ignore);
             var nearest = float.MaxValue;
             for (int i = 0; i < hits.Length; i++)
             {
@@ -76,6 +84,21 @@ internal static class TeleportLandingInterop
         }
     }
 
+    /// <summary>
+    /// How far the floor search may start above the point. Cairn's walking capsule is about a
+    /// metre tall, so a climber stands in caves whose roof is at head height: a search started
+    /// inside that roof took its top for the floor.
+    /// </summary>
+    private static float RoomAbove(Vector3 point, int mask, Transform self)
+    {
+        var room = FloorProbeAboveMeters;
+        var hits = Physics.RaycastAll(point, Vector3.up, FloorProbeAboveMeters, mask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hits.Length; i++)
+            if (IsSolid(hits[i].collider, self))
+                room = Math.Min(room, hits[i].distance - RoofClearanceMeters);
+        return Math.Max(room, 0f);
+    }
+
     private static bool IsBlocked(Vector3 from, Vector3 to, Transform self)
     {
         if (!TryGetFloorMask(out var mask)) return true;
@@ -92,6 +115,41 @@ internal static class TeleportLandingInterop
             ModLog.SuppressedException("teleport.beside-line", exception);
             return true;
         }
+    }
+
+    /// <summary>
+    /// True when the walking capsule stands on that floor clear of rock, a step's height
+    /// aside. Cairn lifts a capsule that overlaps rock: a spot against a boulder put the
+    /// climber on top of it.
+    /// </summary>
+    private static bool Fits(Vector3 floor, Transform self)
+    {
+        if (!TryGetFloorMask(out var mask)) return false;
+        try
+        {
+            ReadClimberSize(out var radius, out var height);
+            var bottom = floor + Vector3.up * (TeleportPolicy.MaxStepMeters + radius);
+            var top = floor + Vector3.up * Math.Max(height - radius, TeleportPolicy.MaxStepMeters + radius);
+            var overlaps = Physics.OverlapCapsule(bottom, top, radius, mask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < overlaps.Length; i++)
+                if (IsSolid(overlaps[i], self)) return false;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("teleport.beside-fit", exception);
+            return false;
+        }
+    }
+
+    private static void ReadClimberSize(out float radius, out float height)
+    {
+        radius = ClimberRadiusMeters;
+        height = ClimberHeightMeters;
+        var capsule = PawnManager.Instance?.WalkingPawnController?.characterControllerCapsule;
+        if (capsule == null) return;
+        radius = capsule.radius;
+        height = capsule.height;
     }
 
     /// <summary>

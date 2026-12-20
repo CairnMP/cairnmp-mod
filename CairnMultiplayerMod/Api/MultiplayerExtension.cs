@@ -81,9 +81,10 @@ public sealed class MultiplayerExtension
     public void HideMessage(string messageId) => Runtime.HideMessage(this, messageId);
 
     /// <summary>
-    /// On the host: moves a player who is in game, the host included, as /bring does. Their
-    /// game still refuses while they climb, fall or rest in a bivouac, and tells them. True
-    /// when the host's climber moved, or the request left for another player. Game thread only.
+    /// On the host: moves a player who is in game, the host included, as /bring does, onto
+    /// the floor under the position. Their game still refuses while they climb, fall or rest
+    /// in a bivouac, and tells them. True when the host's climber is on the way, or the
+    /// request left for another player. Game thread only.
     /// </summary>
     public bool TeleportPlayer(int playerId, Vector3 position, float yawDegrees)
         => Runtime.TeleportPlayer(this, playerId, position, yawDegrees);

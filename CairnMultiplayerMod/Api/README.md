@@ -564,15 +564,19 @@ context.AfterCommit(() => extension.TeleportPlayer(context.Sender.Id, StartLine,
 - The host's own climber moves at once. Any other player gets the request
   `/bring` sends. Their game still refuses while they climb, fall or rest in a
   bivouac, and tells them in the chat.
+- The climber lands on the floor under the position, within a few metres, while
+  Cairn's black screen hides the move. In another zone, Cairn's loading screen
+  hides it instead.
 - It returns false off the host or the game thread, for a player who is not in
   game, and for a position that is outside the world or not a number. A bad
   position is refused and never thrown, so a request built from a player's
   input cannot count toward the circuit breaker.
-- True means the host's climber moved, or the request left. It does not
-  confirm another player's move: read their pose to check.
-- A pose's `Position` is at hip height. Aimed at it, a teleport lands where
-  `/tp` would, on the other climber's spot: aim a little beside them to keep
-  the two apart.
+- True means the host's climber is on the way, or the request left. It does
+  not confirm the move: the climber can still start climbing before the screen
+  is dark. Read the pose to check.
+- A pose's `Position` is at hip height. Aimed at it, a teleport lands on the
+  floor where that climber stands: aim a little beside them to keep the two
+  apart.
 
 ## Run an activity of your own
 
