@@ -108,6 +108,8 @@ All notable CairnMP changes are documented here. Releases follow
 - Rope Team: the tent no longer says "Wait for your partner." to climbers who
   stand together at the camp but reached it from different parts of the
   mountain.
+- Race and ascent standings show player names as typed: a name with formatting
+  tags no longer resizes or recolours the table.
 
 ## [2.9.2] — 2026-12-18 (beta)
 

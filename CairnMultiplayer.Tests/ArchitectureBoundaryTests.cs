@@ -429,6 +429,19 @@ public sealed class ArchitectureBoundaryTests
     }
 
     [Fact]
+    public void TheChatAndTheHudShowPlayersTextAsTyped()
+    {
+        // Player names, chat lines and mods' text reach these labels: a tag in them must not
+        // resize or recolour the screen.
+        foreach (var file in new[] { "GameApiAdapters.cs", "ChatController.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(ProjectDirectory, "Internal", "Game", file));
+            Assert.Equal(Regex.Matches(source, @"new GUIStyle\(GUI\.skin").Count,
+                Regex.Matches(source, @"richText = false").Count);
+        }
+    }
+
+    [Fact]
     public void RopeTeamDefersSavesToCairn()
     {
         var roping = Path.Combine(ProjectDirectory, "Internal", "Game", "Roping");

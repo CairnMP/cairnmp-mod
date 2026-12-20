@@ -213,12 +213,19 @@ internal sealed class HudAdapter : IGameHudApi
     {
         if (_standings.Count == 0) return;
 
-        _standingsStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.MiddleLeft };
+        // Rows carry players' Steam names, which must show as typed.
+        _standingsStyle ??= new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 15,
+            alignment = TextAnchor.MiddleLeft,
+            richText = false,
+        };
         _standingsTitleStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 15,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleLeft,
+            richText = false,
         };
 
         const float width = 260f, rowHeight = 22f, padding = 10f;
