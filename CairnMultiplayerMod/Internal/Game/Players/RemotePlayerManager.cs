@@ -67,6 +67,9 @@ internal static class RemotePlayerManager
         public bool PhysicsActive = true;
 
         public string LastAppliedNameLabel;
+
+        public Vector3 LastFrameRoot;
+        public bool HasLastFrameRoot;
     }
 
     private class SpawnWaitEntry
@@ -425,8 +428,10 @@ internal static class RemotePlayerManager
             var frameRefused = false;
             if (entry.IsRealModel && entry.NrpComponent != null && HasFreshPlayerFrame(rp))
             {
+                var teleported = IsTeleportFrame(entry, rp.PlayerFrame);
                 var poseApplied = NetplayAnimationInterop.CallNetplaySetFrame(
                     entry.NrpComponent, rp.Id, rp.Name, rp.PlayerFrame);
+                if (teleported && poseApplied) NetplayAnimationInterop.JumpToCurrentFrame(entry.NrpComponent);
 
                 if (rp.HasClimbotFrame)
                 {
@@ -617,6 +622,17 @@ internal static class RemotePlayerManager
                 }
             }
         }
+    }
+
+    /// <summary>True when the climber covered, since their last frame, more than anyone moves between two.</summary>
+    private static bool IsTeleportFrame(GhostEntry entry, NetFrameData frame)
+    {
+        var root = new Vector3(frame.Positions[0], frame.Positions[1], frame.Positions[2]);
+        var jumped = entry.HasLastFrameRoot
+                     && GhostMotionPolicy.IsTeleport(Vector3.Distance(root, entry.LastFrameRoot));
+        entry.LastFrameRoot = root;
+        entry.HasLastFrameRoot = true;
+        return jumped;
     }
 
     private static bool HasFreshPlayerFrame(RemotePlayer rp)

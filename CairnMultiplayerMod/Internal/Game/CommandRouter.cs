@@ -111,11 +111,14 @@ internal sealed class CommandRouter
         }
 
         // The host already knows the player's position: 100% local teleport.
-        if (TeleportInterop.TeleportLocalPlayer(new Vector3(p.X, p.Y, p.Z), p.YawDeg, out var refused))
+        var landing = TeleportLandingInterop.LandingBeside(new Vector3(p.X, p.Y, p.Z), p.YawDeg);
+        if (TeleportInterop.TeleportLocalPlayer(landing, p.YawDeg, out var refused, CantTeleport))
             _systemLine($"Teleported to {p.Name}.");
         else
-            _systemLine($"Can't teleport right now: {refused ?? "not in game"}.");
+            CantTeleport(refused ?? "not in game");
     }
+
+    private void CantTeleport(string reason) => _systemLine($"Can't teleport right now: {reason}.");
 
     private void HandleBring(string targetName)
     {
@@ -133,13 +136,14 @@ internal sealed class CommandRouter
         if (!IsTeleportTargetReady(p)) return;
 
         // The host can't move another player's character: it asks the target client
-        // to teleport to the host's position via a dedicated ServerTeleport.
+        // to teleport beside the host via a dedicated ServerTeleport.
         if (!LocalPlayerInterop.TryGetPose(out var pos, out var yaw))
         {
             _systemLine("Can't bring right now (not in game?).");
             return;
         }
-        if (_network.SendTeleportToPlayer(p.Id, pos.x, pos.y, pos.z, yaw))
+        var landing = TeleportLandingInterop.LandingBeside(pos, yaw);
+        if (_network.SendTeleportToPlayer(p.Id, landing.x, landing.y, landing.z, yaw))
             _systemLine($"Bringing {p.Name} to you.");
         else
             _systemLine($"Could not reach {p.Name}.");

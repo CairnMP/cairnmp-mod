@@ -274,6 +274,9 @@ public partial class Mod
             catch (Exception ex) { LoggerInstance.Error($"[PhotoNames] tick failed: {ex.Message}"); }
         }
 
+        // Before the bivouac return: a teleport fade always comes back from black.
+        TeleportFade.Tick();
+
         // During a bivouac, Cairn itself drives the pawn, the camera and the taping
         // hands. The mod only keeps a minimal network presence.
         if (Bivouac.IsSuspended)

@@ -55,7 +55,12 @@ internal static unsafe class TeleportInterop
     public static bool TeleportLocalPlayer(Vector3 position, float yawDeg)
         => TeleportLocalPlayer(position, yawDeg, out _);
 
-    public static bool TeleportLocalPlayer(Vector3 position, float yawDeg, out string refusedReason)
+    /// <summary>
+    /// True once the move is under way. Within a zone the climber moves behind a fade, so
+    /// <paramref name="onCancelled"/> hears the reason when they can no longer move by then.
+    /// </summary>
+    public static bool TeleportLocalPlayer(
+        Vector3 position, float yawDeg, out string refusedReason, Action<string> onCancelled = null)
     {
         // The same guard covers both entry points: /tp moving the host, and a ServerTeleport
         // moving whoever the host brings over. Only the pawn being moved matters here.
@@ -65,11 +70,28 @@ internal static unsafe class TeleportInterop
             return false;
         }
 
+        if (TeleportFade.IsActive)
+        {
+            refusedReason = "you are already being moved";
+            return false;
+        }
+
         Roping.RopeInterop.DetachAllSegments();
 
         if (TryTeleportAcrossZones(position, yawDeg))
             return true;
 
+        if (TeleportFade.TryStart(position, yawDeg, onCancelled)) return true;
+        return MoveWithinZone(position, yawDeg, out refusedReason);
+    }
+
+    /// <summary>The move once the screen is dark: the climber may have left their walk meanwhile.</summary>
+    internal static bool MoveAfterFade(Vector3 position, float yawDeg, out string refusedReason)
+        => CanTeleportLocalPlayer(out refusedReason) && MoveWithinZone(position, yawDeg, out refusedReason);
+
+    private static bool MoveWithinZone(Vector3 position, float yawDeg, out string refusedReason)
+    {
+        refusedReason = null;
         if (PlaceWalkingBody(position, yawDeg, out var failure)) return true;
 
         ModLog.Info($"[Teleport] Cairn refused the move: {failure}");
@@ -78,12 +100,13 @@ internal static unsafe class TeleportInterop
     }
 
     /// <summary>
-    /// Stands the climber on the spot with Cairn's own move, which also seats the walking
-    /// capsule. Cairn's capsule move on its own returns without moving a walking climber, and
-    /// a transform write leaves the capsule where the climber stood.
+    /// Stands the climber on the floor under the spot with Cairn's own move, which also seats
+    /// the walking capsule. Cairn's capsule move on its own returns without moving a walking
+    /// climber, and a transform write leaves the capsule where the climber stood.
     /// </summary>
     private static bool PlaceWalkingBody(Vector3 position, float yawDeg, out string failure)
     {
+        if (TeleportLandingInterop.TryFindFloor(position, out var floor)) position = floor;
         if (LocalPlacementInterop.TryMove(position, yawDeg, climbing: false, currentlyClimbing: false, out failure) == null)
             return false;
 

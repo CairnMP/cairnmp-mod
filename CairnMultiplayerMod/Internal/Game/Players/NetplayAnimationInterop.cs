@@ -96,6 +96,16 @@ internal static class NetplayAnimationInterop
         }
     }
 
+    /// <summary>
+    /// Poses the ghost on the frame it just received, without Cairn's glide. Turning the
+    /// ghost's lerp off does not do it: Cairn turns it back on as the frame lands.
+    /// </summary>
+    public static void JumpToCurrentFrame(NetplayRemotePlayer player)
+    {
+        try { player.UpdateCurrentFrame(false); }
+        catch (Exception exception) { ModLog.SuppressedException("netplay.jump-to-frame", exception); }
+    }
+
     // Resolved once against the game's own font: the preferred icon is an emoji and TMP draws
     // a blank box for a glyph the font does not carry.
     private static string _speakingIcon;

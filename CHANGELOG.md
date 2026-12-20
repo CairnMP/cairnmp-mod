@@ -92,6 +92,11 @@ All notable CairnMP changes are documented here. Releases follow
   maximum of `1.9` accepts every `1.9.x`.
 - Mod API: a command whose request does not decode, or decodes to `null`, is
   refused before the handler runs.
+- `/tp` and `/bring` fade the screen to black and back while the climber moves,
+  and set them down on the ground a step beside the other player, facing the
+  same way, instead of inside them.
+- Other players see a teleported climber appear where they arrive instead of
+  sliding there.
 
 ### Fixed
 
@@ -112,6 +117,8 @@ All notable CairnMP changes are documented here. Releases follow
   mountain.
 - Race and ascent standings show player names as typed: a name with formatting
   tags no longer resizes or recolours the table.
+- A climber teleported with `/tp` no longer floats at the height of the other
+  player's hips until they walk.
 
 ## [2.9.2] — 2026-12-18 (beta)
 
