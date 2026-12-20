@@ -178,9 +178,10 @@ public readonly struct LobbyInfo
 public sealed class SessionContext
 {
     /// <summary>
-    /// The rope control ties the local climber to a teammate and unties them, and its prompt
-    /// shows. Off, the control and the prompt do nothing. The rope's own safety, which unties
-    /// a climber who leaves or dies, stays on.
+    /// The rope control ties the local climber to a teammate, and its prompt shows. Off, the
+    /// control no longer ties them in and the prompt stays hidden. It still unties them, the
+    /// cut prompt still shows, and the rope's own safety, which unties a climber who leaves
+    /// or dies, stays on. A teammate can still tie in to them.
     /// </summary>
     public bool RopeLinking { get; init; } = true;
 

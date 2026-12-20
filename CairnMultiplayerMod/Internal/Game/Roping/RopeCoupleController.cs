@@ -81,9 +81,7 @@ internal sealed class RopeCoupleController
         }
 
         var self = _network.LocalPlayerId;
-        // A mod's own activity can take the rope control and its prompt; the safety above stays.
-        var ropeLinking = CairnMultiplayer.Api.MultiplayerApi.Runtime.Context.RopeLinking;
-        if (ropeLinking && !InputCaptureState.IsKeyboardCaptured)
+        if (!InputCaptureState.IsKeyboardCaptured)
             HandleRopeClipInput();
         RopeInterop.TickSharedRope(self, _isHanging);
         if (Time.unscaledTime >= _nextRoleRefreshAt)
@@ -95,8 +93,7 @@ internal sealed class RopeCoupleController
 
         TickUnanchoredFall(self);
         RopeInterop.TickPartnerFall(_network);
-        if (ropeLinking) TickRopePrompt();
-        else RopeClipPrompt.Hide();
+        TickRopePrompt();
         RopeRoleMarks.Present(self, _headId, _tailId, RemotePlayerManager.ShowNames);
     }
 
@@ -231,6 +228,12 @@ internal sealed class RopeCoupleController
         return self > 0 ? self : RopeTeamRoles.LocalPlayerId;
     }
 
+    /// <summary>
+    /// A mod's own activity can stop the climber tying in. Untying, the cut prompt and the
+    /// rope's safety stay, so a climber tied before it began, or by a teammate, can get free.
+    /// </summary>
+    private static bool ModsAllowTying => CairnMultiplayer.Api.MultiplayerApi.Runtime.Context.RopeLinking;
+
     private void HandleRopeClipInput()
     {
         var keyboard = Keyboard.current;
@@ -253,6 +256,7 @@ internal sealed class RopeCoupleController
             return;
         }
 
+        if (!ModsAllowTying) return;
         if (!_network.TryGetLinkPosition(_network.LocalPlayerId, out var originX, out var originY, out var originZ))
         {
             ModLog.Info("[RopeCouple] Link pressed — this climber has no stored in-game pose yet.");
@@ -314,7 +318,7 @@ internal sealed class RopeCoupleController
 
         var linked = RopeLinkState.IsTied(_network.LocalPlayerId);
         RopeClipPrompt.Tick(
-            RopeClipPromptPolicy.ShouldShow(linked, !linked && HasClipTargetInRange(), inputAvailable),
+            RopeClipPromptPolicy.ShouldShow(linked, !linked && ModsAllowTying && HasClipTargetInRange(), inputAvailable),
             RopeClipPrompt.Label);
     }
 

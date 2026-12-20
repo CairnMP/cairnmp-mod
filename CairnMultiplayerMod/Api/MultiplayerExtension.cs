@@ -64,7 +64,8 @@ public sealed class MultiplayerExtension
     /// Adds "/name" to the local player's chat. /help lists it with its usage and description,
     /// and Tab completes each &lt;player&gt; the usage names. <paramref name="run"/> receives
     /// the text after the name, on the game thread. A name CairnMP or another mod has is
-    /// refused. Dispose the result to remove the command. Game thread only.
+    /// refused. Outside a session, the chat opens while a mod has a command. Dispose the result
+    /// to remove the command. Game thread only.
     /// </summary>
     public IDisposable RegisterChatCommand(string name, string usage, string description, Action<string> run)
         => Runtime.RegisterChatCommand(this, name, usage, description, run);

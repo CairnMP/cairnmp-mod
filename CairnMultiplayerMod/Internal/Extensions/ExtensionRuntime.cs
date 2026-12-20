@@ -183,8 +183,8 @@ internal sealed class ExtensionRuntime
     private bool IsOnGameThread => Environment.CurrentManagedThreadId == _mainThreadId;
 
     /// <summary>
-    /// What the held contexts leave on, read where CairnMP decides each function. The
-    /// contexts of a mod the circuit breaker switched off do not count.
+    /// What the held contexts leave on, read where CairnMP decides each function. The circuit
+    /// breaker only stops a mod's traffic: its activity, and the contexts it holds, go on.
     /// </summary>
     internal SessionContext Context { get; private set; } = SessionContext.Everything;
 
@@ -193,7 +193,7 @@ internal sealed class ExtensionRuntime
         if (extension == null) throw new ArgumentNullException(nameof(extension));
         if (context == null) throw new ArgumentNullException(nameof(context));
         RequireGameThread();
-        var hold = new ContextHold(this, extension.Id, context);
+        var hold = new ContextHold(this, context);
         _contextHolds.Add(hold);
         RecomputeContext();
         return hold;
@@ -206,22 +206,18 @@ internal sealed class ExtensionRuntime
     }
 
     private void RecomputeContext()
-        => Context = SessionContext.Combine(_contextHolds
-            .Where(hold => !_disabledExtensions.Contains(hold.ExtensionId))
-            .Select(hold => hold.Context));
+        => Context = SessionContext.Combine(_contextHolds.Select(hold => hold.Context));
 
     private sealed class ContextHold : IDisposable
     {
         private ExtensionRuntime _runtime;
 
-        internal ContextHold(ExtensionRuntime runtime, string extensionId, SessionContext context)
+        internal ContextHold(ExtensionRuntime runtime, SessionContext context)
         {
             _runtime = runtime;
-            ExtensionId = extensionId;
             Context = context;
         }
 
-        internal string ExtensionId { get; }
         internal SessionContext Context { get; }
 
         public void Dispose()
@@ -439,7 +435,7 @@ internal sealed class ExtensionRuntime
     }
 
     // The value is stored under the sender's id only: a player can never write another's.
-    private static void ApplyOwnedWrite<T>(HostCommandContext<OwnedStateWrite<T>> context,
+    private void ApplyOwnedWrite<T>(HostCommandContext<OwnedStateWrite<T>> context,
         ReplicatedState<T> state, Func<MultiplayerPlayer, T, string> validate)
     {
         // An unknown sender has id 0, the global scope, which no player may write.
@@ -456,7 +452,19 @@ internal sealed class ExtensionRuntime
             return;
         }
 
-        string refusal = validate?.Invoke(context.Sender, write.Value);
+        string refusal;
+        try
+        {
+            refusal = validate?.Invoke(context.Sender, write.Value);
+        }
+        catch (Exception ex)
+        {
+            // Any player can send any value: one the check cannot read is refused like a
+            // malformed request, without counting toward the circuit breaker.
+            _bridge?.ReportExtensionFailure(state.ExtensionId,
+                $"The check of owned state '{state.StateId}' failed on a write from player {context.Sender.Id}: {ex}");
+            refusal = "The host could not check this value.";
+        }
         if (refusal != null)
         {
             context.Reject(refusal);
@@ -776,7 +784,6 @@ internal sealed class ExtensionRuntime
         _reportedPresences.Clear();
         _extensionFailures.Clear();
         _disabledExtensions.Clear();
-        RecomputeContext();
         SafeInvoke(SessionEnded, "SessionEnded");
     }
 
@@ -977,7 +984,6 @@ internal sealed class ExtensionRuntime
         _bridge?.ReportExtensionFailure(extensionId,
             $"Failure {count}/{CircuitBreakerFailureThreshold}: {exception}");
         if (count < CircuitBreakerFailureThreshold || !_disabledExtensions.Add(extensionId)) return;
-        RecomputeContext();
         string reason = $"Disabled after {count} failures during this session.";
         SafeInvoke(ExtensionDisabled, extensionId, reason, "ExtensionDisabled");
         _bridge?.ReportExtensionFailure(extensionId, reason);

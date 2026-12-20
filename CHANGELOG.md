@@ -77,10 +77,11 @@ All notable CairnMP changes are documented here. Releases follow
   activity or zone changes, read the lobby's code, mode and world, and open
   CairnMP's lobby panel from the main menu.
 - Mod API: mods can write in the chat, add their own chat commands, show short
-  messages on screen, and, on the host, move a player as `/bring` does.
+  messages on screen, in a session or in solo, and, on the host, move a player
+  as `/bring` does.
 - Mod API: a mod running an activity of its own, such as a training room, can
-  turn off the rope control, held deaths and piton sharing for the local
-  player while it lasts.
+  stop the local player tying in, and turn off held deaths and piton sharing
+  for them, while it lasts. Untying and cutting the rope keep working.
 
 ### Changed
 
@@ -96,8 +97,9 @@ All notable CairnMP changes are documented here. Releases follow
 
 - Another mod can no longer stop CairnMP from starting by registering one of its
   reserved `cairnmp` IDs.
-- A player sending malformed requests, or filling a mod's shared state, can no
-  longer switch off that mod's multiplayer features for the whole lobby.
+- A player sending malformed requests, values a mod's check cannot read, or
+  filling a mod's shared state, can no longer switch off that mod's
+  multiplayer features for the whole lobby.
 - Mod API: a command sent before the host admits the player now answers at once
   instead of timing out after 10 seconds.
 - Another climber no longer leaves an invisible obstacle where they first

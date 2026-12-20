@@ -298,6 +298,8 @@ status.Changed += change => RefreshCard(change.ScopePlayerId);
 - The check runs on the host, on the game thread. Return `null` to accept the
   value, or the reason to refuse it: `SetMine`'s callback receives it as a
   `Rejected` result. Without a check, the host stores any value that decodes.
+  A check that throws refuses the value and is logged, without counting toward
+  the [circuit breaker](#the-circuit-breaker).
 - `SetMine` and `RemoveMine` never throw. Without a callback, a write the host
   refuses is logged. A `null` value fails locally; clear a value with
   `RemoveMine` instead.
@@ -396,9 +398,10 @@ the committed state.
 
 Each exception from a handler, a `Commit` callback, an `AfterCommit` action, or
 a state or event from the host that fails to deserialize counts as one failure
-for your extension. A malformed request from a client, or a commit that would
-go over the 4 MiB state limit, does not count: it is rejected, so one modified
-client cannot switch your extension off for the whole lobby.
+for your extension. A malformed request from a client, a value an owned state's
+check throws on, or a commit that would go over the 4 MiB state limit, does not
+count: it is rejected, so one modified client cannot switch your extension off
+for the whole lobby.
 A successful command resets the count. After three failures in a row, CairnMP
 disables your extension on that peer for the rest of the session, and
 `MultiplayerApi.ExtensionDisabled` fires there with your extension ID and a
@@ -515,8 +518,9 @@ CairnMP's own shortcut does, and returns false anywhere else. While
 ## Talk to the local player
 
 Your mod can write in CairnMP's chat, add its own chat commands, and show short
-lines on screen. All of it stays on the local player's screen: send an event or
-replicate state to reach the others. Call these on the game thread.
+lines on screen, in a session or in solo. All of it stays on the local player's
+screen: send an event or replicate state to reach the others. Call these on the
+game thread.
 
 ```csharp
 extension.AddChatLine("Round 2 starts in 10 seconds.");
@@ -538,10 +542,13 @@ extension.HideMessage("round");
   `OnLateInitializeMelon` or later. Dispose the result to remove the command.
 - If the handler throws, the chat shows `/score failed.` and CairnMP logs the
   exception under `[Extensions:<your id>]`.
+- Outside a session, Enter opens the chat in play only while at least one mod
+  has a command, so solo play without such a mod is unchanged.
 - `ShowMessage` shows a line at the top left of the screen for the given
   number of seconds. Showing the same ID again replaces it. Message IDs follow
   the contract ID rules and belong to your mod: they never reach CairnMP's
-  messages or another mod's.
+  messages or another mod's. When a session ends, CairnMP clears the screen
+  lines, yours included.
 - Text shows as written: line breaks become spaces, and rich-text tags show
   as typed. A line stops at 200 characters in the chat and 120 on screen.
 
@@ -592,7 +599,7 @@ private void LeaveGym()
 
 | Function | On, the default | Off |
 | --- | --- | --- |
-| `RopeLinking` | The rope control ties and unties the climber, and its prompt shows. | The control and its prompt do nothing. The rope's own safety, which unties a climber who leaves or dies, stays on. |
+| `RopeLinking` | The rope control ties the climber to a teammate, and its prompt shows. | The control no longer ties the climber in, and its prompt stays hidden. It still unties them, the cut prompt still shows, and the rope's own safety, which unties a climber who leaves or dies, stays on. A teammate can still tie in to them. |
 | `HeldDeaths` | A death waits on the death screen while a teammate can still help. | The death plays out at once, as in solo, and the lobby hears the climber is out. |
 | `PitonSync` | The climber's pitons reach the lobby, and the other climbers' pitons show. | CairnMP does neither. Pitons still on the wall when it turns back on reach the lobby then: take your activity's pitons off before you dispose the context. |
 
@@ -602,8 +609,8 @@ private void LeaveGym()
   as one of them turns it off.
 - A context changes the local player's game only. If the other players' games
   must know, share it, for instance in an [owned state](#let-players-own-a-value).
-- While the circuit breaker has your mod switched off, its contexts do not
-  count.
+- The [circuit breaker](#the-circuit-breaker) stops only your mod's traffic:
+  the contexts it holds stay until you dispose them.
 
 ## Safety defaults
 

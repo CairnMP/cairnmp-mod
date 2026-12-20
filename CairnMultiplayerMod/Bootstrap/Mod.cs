@@ -165,13 +165,14 @@ public partial class Mod : MelonMod
         _hud = new HudAdapter();
         _voice = new VoiceAdapter(() => Network, () => LocalState == PlayerState.InGame);
         _inventory = new InventoryAdapter();
+        var chat = new ChatAdapter(() => Network);
         _game = new GameApiFacade(
             _mainMenu,
             new GameStateAdapter(() => LocalState),
             new GameTimeAdapter(),
             new GameInputAdapter(),
             _hud,
-            new ChatAdapter(() => Network),
+            chat,
             _inventory,
             new ClockAdapter(),
             new PlayersAdapter(() => Network, _runtimeState),
@@ -179,7 +180,7 @@ public partial class Mod : MelonMod
             new WorldAdapter(), _voice, new LifeAdapter(), new SpectatorAdapter());
 
         CairnMultiplayer.Api.MultiplayerApi.Runtime.AttachGame(
-            new ExtensionGameBridge(_game.Chat, _game.Hud, () => _panel.IsVisible, TryShowPanel));
+            new ExtensionGameBridge(chat, _game.Hud, () => _panel.IsVisible, TryShowPanel));
 
         Rope = new RopeCoupleController(Network, _runtimeState);
         PitonRecoverySession.Bind(

@@ -127,20 +127,21 @@ public sealed class ExtensionTransactionTests
     }
 
     [Fact]
-    public void AModTheCircuitBreakerSwitchedOffHoldsNoContextForTheRestOfTheSession()
+    public void AModTheCircuitBreakerSwitchedOffKeepsItsContextsUntilItDisposesThem()
     {
         var runtime = HostRuntime(out var bridge);
         var gym = runtime.Register(new ExtensionRegistration("com.example.gym", new Version(1, 0, 0)));
         var command = gym.RegisterCommand<int>("fail", _ => throw new InvalidOperationException("boom"));
         runtime.Attach(bridge);
-        using var context = gym.RequestContext(new SessionContext { PitonSync = false });
+        var context = gym.RequestContext(new SessionContext { PitonSync = false });
 
         for (int i = 0; i < 3; i++)
             runtime.ExecuteHostCommand(1, Packet(command, 0));
 
-        Assert.True(runtime.Context.PitonSync);
-        runtime.Detach();
+        Assert.Equal(CommandStatus.Unavailable, runtime.ExecuteHostCommand(1, Packet(command, 0)).Status);
         Assert.False(runtime.Context.PitonSync);
+        context.Dispose();
+        Assert.True(runtime.Context.PitonSync);
     }
 
     [Fact]
@@ -795,6 +796,26 @@ public sealed class ExtensionTransactionTests
     }
 
     [Fact]
+    public void AValueTheCheckThrowsOnIsRefusedWithoutSwitchingTheModOff()
+    {
+        var client = OwnedStatePair(isHost: false);
+        var host = OwnedStatePair(isHost: true);
+        host.Bridge.RemotePlayers.Add(Guest);
+
+        for (int i = 0; i < 3; i++)
+        {
+            client.Status.SetMine(new Move { Steps = -1 });
+            var refused = host.Runtime.ExecuteHostCommand(Guest.Id, client.Bridge.SentCommands.Last());
+            Assert.Equal(CommandStatus.Rejected, refused.Status);
+        }
+        client.Status.SetMine(new Move { Steps = 2 });
+
+        Assert.True(host.Runtime.ExecuteHostCommand(Guest.Id, client.Bridge.SentCommands.Last()).Committed);
+        Assert.Equal(3, host.Bridge.Failures.Count);
+        Assert.All(host.Bridge.Failures, failure => Assert.Contains("No steps back.", failure));
+    }
+
+    [Fact]
     public void RemoveMineClearsTheValue()
     {
         var host = OwnedStatePair(isHost: true);
@@ -1221,7 +1242,8 @@ public sealed class ExtensionTransactionTests
         var bridge = new FakeBridge(isHost);
         var extension = runtime.Register(new ExtensionRegistration(OwnedExtensionId, new Version(1, 0, 0)));
         var status = extension.RegisterOwnedState<Move>("status",
-            (_, move) => move.Steps > 10 ? "Too many steps." : null);
+            (_, move) => move.Steps < 0 ? throw new InvalidOperationException("No steps back.")
+                : move.Steps > 10 ? "Too many steps." : null);
         runtime.Attach(bridge);
         return (runtime, bridge, status);
     }

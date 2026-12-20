@@ -10,12 +10,12 @@ namespace CairnMultiplayerMod.Internal.Game;
 /// <summary>The game side of the public mod API, read on the game thread.</summary>
 internal sealed class ExtensionGameBridge : IExtensionGameBridge
 {
-    private readonly IChatApi _chat;
+    private readonly ChatAdapter _chat;
     private readonly IGameHudApi _hud;
     private readonly Func<bool> _isLobbyPanelOpen;
     private readonly Func<bool> _tryOpenLobbyPanel;
 
-    internal ExtensionGameBridge(IChatApi chat, IGameHudApi hud, Func<bool> isLobbyPanelOpen,
+    internal ExtensionGameBridge(ChatAdapter chat, IGameHudApi hud, Func<bool> isLobbyPanelOpen,
         Func<bool> tryOpenLobbyPanel)
     {
         _chat = chat;
@@ -42,8 +42,7 @@ internal sealed class ExtensionGameBridge : IExtensionGameBridge
     public bool TryGetRemoteBodyPosition(int playerId, out Vector3 position)
     {
         position = default;
-        if (!RemotePlayerManager.TryGetGhostTransform(playerId, out var body)) return false;
-        var point = body.position;
+        if (!RemotePlayerManager.TryGetPosedBodyPosition(playerId, out var point)) return false;
         position = new Vector3(point.x, point.y, point.z);
         return true;
     }
@@ -51,7 +50,7 @@ internal sealed class ExtensionGameBridge : IExtensionGameBridge
     public void AddChatLine(string text) => _chat.AddSystemLine(text);
 
     public IDisposable AddChatCommand(string name, string usage, string description, Action<string> run)
-        => _chat.AddCommand(name, usage, description, run);
+        => _chat.AddModCommand(name, usage, description, run);
 
     public void ShowHudMessage(string id, string text, float seconds) => _hud.ShowMessage(id, text, seconds);
 

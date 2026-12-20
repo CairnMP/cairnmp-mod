@@ -417,10 +417,15 @@ public sealed class ArchitectureBoundaryTests
         var feature = File.ReadAllText(Path.Combine(ProjectDirectory, "Framework", "MultiplayerFeature.cs"));
         var revive = File.ReadAllText(Path.Combine(ProjectDirectory, "Features", "ReviveFeature.cs"));
 
-        var tick = MethodBody(couple, "internal void Tick()");
-        Assert.Contains("Runtime.Context.RopeLinking", tick, StringComparison.Ordinal);
-        Assert.Contains("if (ropeLinking && !InputCaptureState.IsKeyboardCaptured)", tick, StringComparison.Ordinal);
-        Assert.Contains("if (ropeLinking) TickRopePrompt();", tick, StringComparison.Ordinal);
+        // Only tying in is the mod's to stop: a tied climber must always be able to untie or cut.
+        Assert.Contains("private static bool ModsAllowTying => CairnMultiplayer.Api.MultiplayerApi.Runtime.Context.RopeLinking;",
+            couple, StringComparison.Ordinal);
+        var input = MethodBody(couple, "private void HandleRopeClipInput()");
+        var untie = input.IndexOf("ReleaseClip(self, neighbour);", StringComparison.Ordinal);
+        Assert.True(untie >= 0 && untie < input.IndexOf("if (!ModsAllowTying) return;", StringComparison.Ordinal));
+        Assert.Contains("!linked && ModsAllowTying && HasClipTargetInRange()",
+            MethodBody(couple, "private void TickRopePrompt()"), StringComparison.Ordinal);
+        Assert.DoesNotContain("ModsAllowTying", MethodBody(couple, "internal void Tick()"), StringComparison.Ordinal);
         Assert.Contains("Runtime.Context.PitonSync",
             MethodBody(pitons, "internal static void SyncPitons("), StringComparison.Ordinal);
         Assert.Contains("ModsAllowHeldDeaths => Session.Context.HeldDeaths", feature, StringComparison.Ordinal);

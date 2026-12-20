@@ -512,11 +512,14 @@ internal sealed class ChatAdapter : IChatApi
     private ChatRegistration _registration;
     private readonly Dictionary<string, ChatCommandDefinition> _commands =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<ChatCommandDefinition> _modCommands = new();
 
     internal ChatAdapter(Func<NetworkManager> network)
         => _network = network ?? throw new ArgumentNullException(nameof(network));
 
     public bool IsTyping => _controller?.IsTyping == true;
+
+    internal bool HasModCommands => _modCommands.Count > 0;
 
     public IGameRegistration Configure(Action<string> send, Func<bool> isHost, Func<bool> canType)
     {
@@ -527,11 +530,34 @@ internal sealed class ChatAdapter : IChatApi
         if (canType == null) throw new ArgumentNullException(nameof(canType));
 
         var router = new CommandRouter(_network(), isHost, AddSystemLine, _commands);
-        _controller = new ChatController(router, send, canType);
+        _controller = new ChatController(router, send, () => canType() || CanTypeOutsideSession());
         return _registration = new ChatRegistration(this);
     }
 
+    /// <summary>
+    /// Outside a session the chat feature lets nobody type. A mod's command still opens the
+    /// chat in play, but not in a menu, a cutscene, a camp or a pause.
+    /// </summary>
+    private bool CanTypeOutsideSession()
+        => HasModCommands
+           && _network()?.IsConnected != true
+           && GameLifecycleService.TryGetGameLifecycle(out var lifecycle, out _)
+           && lifecycle == CairnGameLifecycleState.InGame
+           && Time.timeScale > 0f
+           && !MultiplayerPausePatch.IsPauseMenuActive;
+
     public IGameRegistration AddCommand(string name, string usage, string description, Action<string> execute)
+        => new ChatCommandRegistration(this, Define(name, usage, description, execute));
+
+    /// <summary>A command a mod registers through the public API.</summary>
+    internal IGameRegistration AddModCommand(string name, string usage, string description, Action<string> execute)
+    {
+        var definition = Define(name, usage, description, execute);
+        _modCommands.Add(definition);
+        return new ChatCommandRegistration(this, definition);
+    }
+
+    private ChatCommandDefinition Define(string name, string usage, string description, Action<string> execute)
     {
         name = (name ?? "").Trim().TrimStart('/').ToLowerInvariant();
         if (name.Length == 0) throw new ArgumentException("A command name is required.", nameof(name));
@@ -544,7 +570,7 @@ internal sealed class ChatAdapter : IChatApi
             string.IsNullOrWhiteSpace(usage) ? $"/{name}" : usage.Trim(),
             description?.Trim() ?? "", execute);
         _commands.Add(name, definition);
-        return new ChatCommandRegistration(this, definition);
+        return definition;
     }
 
     public void AddRemoteLine(string fromName, string message) => _controller?.AddRemoteLine(fromName, message);
@@ -584,6 +610,7 @@ internal sealed class ChatAdapter : IChatApi
         if (definition != null && _commands.TryGetValue(definition.Name, out var current)
             && ReferenceEquals(current, definition))
             _commands.Remove(definition.Name);
+        _modCommands.Remove(definition);
     }
 
     private sealed class ChatCommandRegistration : IGameRegistration

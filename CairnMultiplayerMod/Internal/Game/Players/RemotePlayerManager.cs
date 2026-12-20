@@ -253,6 +253,27 @@ internal static class RemotePlayerManager
     }
 
     /// <summary>
+    /// Where this game poses a remote climber's body. A parked ghost has none, nor does one
+    /// whose body anchor fell back to its root, which stays where the ghost appeared.
+    /// </summary>
+    internal static bool TryGetPosedBodyPosition(int playerId, out Vector3 position)
+    {
+        position = default;
+        if (!TryGetGhostTransform(playerId, out var body)) return false;
+        try
+        {
+            if (body == _ghosts[playerId].Root.transform) return false;
+            position = body.position;
+            return IsClimbablePoint(position);
+        }
+        catch (Exception exception)
+        {
+            ModLog.SuppressedException("remote-player.posed-body", exception);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// A point on this ghost for a mark above the climber. The floating name when it
     /// sits near the body, otherwise the body. A parked ghost is not a point.
     /// </summary>

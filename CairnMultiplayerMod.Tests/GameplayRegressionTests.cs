@@ -30,6 +30,19 @@ public sealed class GameplayRegressionTests
     }
 
     [Fact]
+    public void OnlyAModsChatCommandOpensTheChatOutsideASession()
+    {
+        var chat = new ChatAdapter(() => null);
+        chat.AddCommand("recap", "/recap", "CairnMP's own", _ => { });
+        Assert.False(chat.HasModCommands);
+
+        var probe = chat.AddModCommand("probe", "/probe", "A mod's", _ => { });
+        Assert.True(chat.HasModCommands);
+        probe.Dispose();
+        Assert.False(chat.HasModCommands);
+    }
+
+    [Fact]
     public void ItemOfferRejectsMultilineDisplayName()
     {
         var (runtime, _, _) = Create(new ShareItemsFeature());
