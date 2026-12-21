@@ -13,6 +13,7 @@ All notable CairnMP changes are documented here. Releases follow
 
 | Version | Date | Channel | Highlights |
 | --- | --- | --- | --- |
+| [3.0.0](#300--2026-12-21-stable) | 2026-12-21 | Stable | Rope Team for up to eight climbers, mod API version 2 and smoother `/tp` and `/bring` |
 | [2.9.2](#292--2026-12-18-beta) | 2026-12-18 | Beta | No more crash at the waterfall cutscene, and `/tp` and `/bring` work again |
 | [2.9.1](#291--2026-12-16-beta) | 2026-12-16 | Beta | Rope Team tents open once every climber is at the camp |
 | [2.9.0](#290--2026-12-14-beta) | 2026-12-14 | Beta | Rope Team for up to eight climbers on Cairn's own rope |
@@ -54,7 +55,26 @@ All notable CairnMP changes are documented here. Releases follow
 
 ---
 
-## [Unreleased]
+## [3.0.0] — 2026-12-21 (stable)
+
+> Brings the stable channel everything from the 2.9.0 to 2.9.2 betas, plus version 2
+> of the mod API and smoother `/tp` and `/bring`. The lobby protocol goes from 18 to
+> **20**: every lobby member must update, and a 2.8.0 or 2.9.x player cannot join.
+
+### Highlights since 2.8.0
+
+- Rope Team: up to eight climbers on one rope, which is Cairn's own belay rope. Its
+  pitons catch a fall for every climber on it; the highest climber places them and
+  the lowest takes them back.
+- Rope Team: Climbot is put away while you are tied and comes back when you untie,
+  and a climber who is not tied places and takes pitons freely.
+- Rope Team: the tent opens once every climber stands at the camp.
+- The game no longer crashes to the desktop when the waterfall cutscene starts.
+- `/tp` and `/bring` fade the screen to black and set the climber down a step beside
+  the other player.
+- Mod API version 2: mods can share large values with the lobby, stream positions,
+  add chat commands and on-screen messages, and run activities of their own. Mods
+  built for version 1 keep working.
 
 ### Added
 
